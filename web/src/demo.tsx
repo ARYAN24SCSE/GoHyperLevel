@@ -87,7 +87,21 @@ export function DemoLogin({ onDone, onFill }: { onDone: () => void; onFill: (ema
       alive = false;
     };
   }, [demo]);
-  if (!info?.demo?.enabled) return null;
+  if (!info?.demo?.enabled) {
+    const isLocal = typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+    if (!isLocal) return null;
+    return (
+      <div className="demo-login" data-tour="demo-login">
+        <strong>Rocket HVACR Inc.</strong>
+        <p className="small" style={{ margin: '6px 0 10px' }}>
+          {t('E-Mail')} <code>demo@example.com</code> · {t('Passwort')} <code>demo1234</code>
+        </p>
+        <button type="button" className="btn secondary" onClick={() => onFill('demo@example.com', 'demo1234')}>
+          {t('Felder ausfüllen')}
+        </button>
+      </div>
+    );
+  }
   const { email, password } = info.demo.login;
   return (
     <div className="demo-login" data-tour="demo-login">

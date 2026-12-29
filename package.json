@@ -38,6 +38,7 @@
     "test": "vitest run",
     "import:ghl": "node --no-warnings --import tsx server/cli/import-ghl.ts",
     "demo:seed": "node --no-warnings --import tsx scripts/demo-seed.ts",
+    "hvac:seed": "node --no-warnings --import tsx scripts/seed-hvac-demo.ts",
     "perf:seed": "node --no-warnings --import tsx scripts/perf-seed.ts",
     "perf:bench": "node scripts/perf-bench.mjs",
     "licenses": "node scripts/check-licenses.mjs",

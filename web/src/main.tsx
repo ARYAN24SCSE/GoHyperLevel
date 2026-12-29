@@ -17,6 +17,7 @@ const { Calendars } = lazyPages(() => import('./pages/Calendars'), 'Calendars');
 const { Conversations } = lazyPages(() => import('./pages/Conversations'), 'Conversations');
 const { Calls } = lazyPages(() => import('./pages/Calls'), 'Calls');
 const { HvacDispatch } = lazyPages(() => import('./pages/HvacDispatch'), 'HvacDispatch');
+const { HvacOwnerApp } = lazyPages(() => import('./pages/HvacOwnerApp'), 'HvacOwnerApp');
 const { Forms, FormEditor } = lazyPages(() => import('./pages/Forms'), 'Forms', 'FormEditor');
 const { Funnels, FunnelEditor } = lazyPages(() => import('./pages/Funnels'), 'Funnels', 'FunnelEditor');
 const { Courses, CourseEditor } = lazyPages(() => import('./pages/Courses'), 'Courses', 'CourseEditor');
@@ -538,6 +539,7 @@ function Shell({ session, children }: { session: Session; children: ReactNode })
 function App() {
   // A language switch re-renders the whole app at once (i18n/index.ts loads the texts first).
   useLocale();
+  const hvacSimple = useHvacSimple();
   const t = useT('shell');
   const [state, setState] = useState<{ loading: boolean; needsSetup?: boolean; gate?: boolean; session?: Omit<Session, 'reload' | 'switchLocation' | 'branding'> }>({ loading: true });
   const [branding, setBranding] = useState<Branding>(DEFAULT_BRANDING);
@@ -602,6 +604,14 @@ function App() {
       <SessionCtx.Provider value={session}>
         <PageSuspense>
           <OAuthConsent />
+        </PageSuspense>
+      </SessionCtx.Provider>
+    );
+  if (hvacSimple)
+    return (
+      <SessionCtx.Provider value={session}>
+        <PageSuspense>
+          <HvacOwnerApp session={session} />
         </PageSuspense>
       </SessionCtx.Provider>
     );

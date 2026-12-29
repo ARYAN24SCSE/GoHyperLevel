@@ -56,6 +56,38 @@ export const DEFAULT_SETTINGS = {
   ask_notes: true,
 };
 
+const LOCALIZED_BOOKING_DEFAULTS = {
+  en: {
+    confirmation_subject: 'Appointment Confirmed: {{calendar.name}}',
+    confirmation_body:
+      'Hi {{contact.first_name|there}},\n\nyour {{calendar.name}} appointment on {{appointment.start_text}} is confirmed.\n{{calendar.meeting_location}}\n\nManage or reschedule: {{appointment.manage_url}}\n\nSee you soon!\n{{location.name}}',
+    reminder_subject: 'Reminder: {{calendar.name}} on {{appointment.start_text}}',
+    reminder_body:
+      'Hi {{contact.first_name|there}},\n\nquick reminder for your {{calendar.name}} appointment on {{appointment.start_text}}.\n{{calendar.meeting_location}}\n\nManage or cancel: {{appointment.manage_url}}',
+  },
+  es: {
+    confirmation_subject: 'Cita confirmada: {{calendar.name}}',
+    confirmation_body:
+      'Hola {{contact.first_name|}},\n\ntu cita de {{calendar.name}} el {{appointment.start_text}} está confirmada.\n{{calendar.meeting_location}}\n\nAdministrar o reprogramar: {{appointment.manage_url}}\n\n¡Hasta pronto!\n{{location.name}}',
+    reminder_subject: 'Recordatorio: {{calendar.name}} el {{appointment.start_text}}',
+    reminder_body:
+      'Hola {{contact.first_name|}},\n\nrecordatorio de tu cita de {{calendar.name}} el {{appointment.start_text}}.\n{{calendar.meeting_location}}\n\nAdministrar o cancelar: {{appointment.manage_url}}',
+  },
+} as const;
+
+type BookingTextField = keyof (typeof LOCALIZED_BOOKING_DEFAULTS)['en'];
+
+export function bookingTextForContact(contact: any, cal: Pick<CalendarRow, 'timezone' | 'settings'>, field: BookingTextField): string {
+  const configured = cal.settings?.[field];
+  if (configured && configured !== DEFAULT_SETTINGS[field]) return String(configured);
+  const lang = String(contact?.custom?.preferred_language ?? '').toLowerCase();
+  const tags: string[] = Array.isArray(contact?.tags) ? contact.tags : [];
+  if (lang === 'es' || tags.includes('lang:es')) return LOCALIZED_BOOKING_DEFAULTS.es[field];
+  const isDach = /^Europe\/(Berlin|Vienna|Zurich)$/i.test(String(cal.timezone ?? ''));
+  if (lang === 'en' || tags.includes('lang:en') || !isDach) return LOCALIZED_BOOKING_DEFAULTS.en[field];
+  return String(configured || DEFAULT_SETTINGS[field]);
+}
+
 /** Free start times on a day (YYYY-MM-DD in the calendar's zone), as ISO instants. Pure, for tests. */
 export function computeSlots(
   cal: Pick<CalendarRow, 'duration' | 'interval' | 'buffer' | 'min_notice' | 'max_days' | 'availability' | 'timezone'> & { settings?: Record<string, any> },
@@ -192,13 +224,14 @@ export function beginBooking(app: App, cal: CalendarRow, input: BookInput) {
   const finish = () => {
     // Read again: a team calendar may have added the video link since the row was written.
     const row = app.db.get('SELECT * FROM appointments WHERE id = ?', appt.id) ?? appt;
-    const vars = { contact: contactVars(getContact(app, cal.location_id, contact.id)), ...apptVars(app, row, cal) };
+    const loadedContact = getContact(app, cal.location_id, contact.id);
+    const vars = { contact: contactVars(loadedContact), ...apptVars(app, row, cal) };
     if (cal.settings.confirmation_email) {
       void sendToContact(app, cal.location_id, {
         contactId: contact.id,
         channel: 'email',
-        subject: render(cal.settings.confirmation_subject, vars),
-        body: render(cal.settings.confirmation_body, vars),
+        subject: render(bookingTextForContact(loadedContact, cal, 'confirmation_subject'), vars),
+        body: render(bookingTextForContact(loadedContact, cal, 'confirmation_body'), vars),
         source: 'Terminbestätigung',
         ignoreDnd: true,
       });
@@ -615,12 +648,13 @@ export const calendarsModule: Module = {
         if (!db.run(`UPDATE appointments SET reminder_sent = 1 WHERE id = ? AND status = 'confirmed' AND reminder_sent = 0 AND start_at = ?`, row.id, row.start_at).changes) continue;
         const a = db.get<any>('SELECT * FROM appointments WHERE id = ?', row.id)!;
         const cal = parseJson(db.get<CalendarRow>('SELECT * FROM calendars WHERE id = ?', a.calendar_id)!, ['availability', 'settings']);
-        const vars = { contact: contactVars(getContact(app, a.location_id, a.contact_id)), ...apptVars(app, a, cal) };
+        const loadedContact = getContact(app, a.location_id, a.contact_id);
+        const vars = { contact: contactVars(loadedContact), ...apptVars(app, a, cal) };
         await sendToContact(app, a.location_id, {
           contactId: a.contact_id,
           channel: 'email',
-          subject: render(cal.settings.reminder_subject || DEFAULT_SETTINGS.reminder_subject, vars),
-          body: render(cal.settings.reminder_body || DEFAULT_SETTINGS.reminder_body, vars),
+          subject: render(bookingTextForContact(loadedContact, cal, 'reminder_subject'), vars),
+          body: render(bookingTextForContact(loadedContact, cal, 'reminder_body'), vars),
           source: 'Terminerinnerung',
           ignoreDnd: true,
         });

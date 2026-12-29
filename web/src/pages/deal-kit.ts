@@ -1,4 +1,5 @@
 import { amount, d } from '../api';
+import { isHvacSimple } from '../utils/hvacSimpleMode';
 
 /** Small pure helpers shared by the deal board, the deal list and the Opportunities page. */
 
@@ -8,9 +9,10 @@ export const today = () => new Date().toISOString().slice(0, 10);
 
 /** Sum of deal values per currency ("1.200 € + 500 $"): amounts in different currencies are never added up. */
 export const sums = (items: { currency?: string; value?: number }[]) => {
+  const fallback = isHvacSimple() ? 'USD' : 'EUR';
   const m = new Map<string, number>();
-  for (const o of items) m.set(o.currency || 'EUR', (m.get(o.currency || 'EUR') ?? 0) + (o.value || 0));
-  return m.size ? [...m].map(([c, v]) => amount(v, c)).join(' + ') : amount(0);
+  for (const o of items) m.set(o.currency || fallback, (m.get(o.currency || fallback) ?? 0) + (o.value || 0));
+  return m.size ? [...m].map(([c, v]) => amount(v, c)).join(' + ') : amount(0, fallback);
 };
 
 /** Expected close date of an open deal as a short label; `late` when it has passed. */

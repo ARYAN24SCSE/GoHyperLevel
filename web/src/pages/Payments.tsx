@@ -47,7 +47,13 @@ export function Invoices() {
             style={hvacSimple ? { minHeight: 44 } : undefined}
             data-tour="invoices-new"
             onClick={async () => {
-              const r = await act(() => api.post<any>('/api/invoices', { kind: activeKind === 'estimate' ? 'estimate' : 'invoice', items: [{ name: hvacSimple ? 'HVAC Service' : t('Leistung'), qty: 1, price_cents: 0 }] }));
+              const r = await act(() =>
+                api.post<any>('/api/invoices', {
+                  kind: activeKind === 'estimate' ? 'estimate' : 'invoice',
+                  ...(hvacSimple ? { currency: 'USD', tax_mode: 'exempt' } : {}),
+                  items: [{ name: hvacSimple ? 'HVAC Service' : t('Leistung'), qty: 1, price_cents: 0, ...(hvacSimple ? { tax_rate: 0 } : {}) }],
+                }),
+              );
               if (r) navigate(`invoices/${r.id}`);
             }}
           >
@@ -299,18 +305,18 @@ function InvoiceEditorFor({ id }: { id: string }) {
 
   return (
     <>
-      <PageHead title={`${t(i.doc_title)} ${i.number}`.trim()} sub={<StateBadge i={i} />}>
+      <PageHead title={`${hvacSimple ? (isQuote ? 'Estimate' : 'Invoice') : t(i.doc_title)} ${i.number}`.trim()} sub={<StateBadge i={i} />}>
         <Link to="invoices" className="btn secondary">
-          ← {t('Übersicht')}
+          ← {hvacSimple ? 'Back' : t('Übersicht')}
         </Link>
         {!metaLocked && (
           <button className="btn secondary" onClick={save}>
-            {t('Speichern')}
+            {hvacSimple ? 'Save' : t('Speichern')}
           </button>
         )}
         {!draft && (
           <a className="btn secondary" href={i.url} target="_blank" rel="noreferrer">
-            {t('Ansehen')} ↗
+            {hvacSimple ? 'Preview' : t('Ansehen')} ↗
           </a>
         )}
         {!draft && i.url && !hvacSimple && <ShareButton url={i.url} title={`${isQuote ? t('Angebot') : t('Rechnung')} ${i.number}`} />}
@@ -320,7 +326,7 @@ function InvoiceEditorFor({ id }: { id: string }) {
           </button>
         )}
         {draft && canMail && (
-          <button className="btn" data-tour="invoice-send" onClick={async () => (isQuote ? sendDirect() : (await save()) && setModal('send'))}>
+          <button className="btn" data-tour="invoice-send" onClick={async () => (isQuote || hvacSimple ? sendDirect() : (await save()) && setModal('send'))}>
             <Icon name="send" /> {hvacSimple ? 'Send' : t('Senden')}
           </button>
         )}
@@ -404,12 +410,12 @@ function InvoiceEditorFor({ id }: { id: string }) {
               <table className="t" data-tour="invoice-items">
                 <thead>
                   <tr>
-                    <th>{t('Position')}</th>
-                    <th style={{ width: 80 }}>{t('Menge')}</th>
-                    <th style={{ width: 96 }}>{t('Einheit')}</th>
-                    <th style={{ width: 110 }}>{t('Preis (€)')}</th>
-                    {mode === 'standard' && <th style={{ width: 84 }}>{t('USt %')}</th>}
-                    <th style={{ width: 110, textAlign: 'right' }}>{t('Summe')}</th>
+                    <th>{hvacSimple ? 'Service / Item' : t('Position')}</th>
+                    <th style={{ width: 80 }}>{hvacSimple ? 'Qty' : t('Menge')}</th>
+                    {!hvacSimple && <th style={{ width: 96 }}>{t('Einheit')}</th>}
+                    <th style={{ width: 110 }}>{hvacSimple ? 'Price ($)' : t('Preis (€)')}</th>
+                    {!hvacSimple && mode === 'standard' && <th style={{ width: 84 }}>{t('USt %')}</th>}
+                    <th style={{ width: 110, textAlign: 'right' }}>{hvacSimple ? 'Total' : t('Summe')}</th>
                     <th style={{ width: 30 }}></th>
                   </tr>
                 </thead>
@@ -417,24 +423,26 @@ function InvoiceEditorFor({ id }: { id: string }) {
                   {i.items.map((x: any, n: number) => (
                     <tr key={n}>
                       <td>
-                        <Input value={x.name} onChange={(v) => setItem(n, { name: v })} disabled={frozen} aria-label={t('Position')} />
-                        <Input value={x.description} onChange={(v) => setItem(n, { description: v })} disabled={frozen} placeholder={t('Beschreibung')} aria-label={t('Beschreibung')} style={{ marginTop: 4, fontSize: 12 }} />
+                        <Input value={x.name} onChange={(v) => setItem(n, { name: v })} disabled={frozen} aria-label={hvacSimple ? 'Service / Item' : t('Position')} />
+                        <Input value={x.description} onChange={(v) => setItem(n, { description: v })} disabled={frozen} placeholder={hvacSimple ? 'Notes (optional)' : t('Beschreibung')} aria-label={hvacSimple ? 'Notes' : t('Beschreibung')} style={{ marginTop: 4, fontSize: 12 }} />
                       </td>
                       <td>
-                        <Input type="number" value={Math.abs(x.qty)} onChange={(v) => setItem(n, { qty: sign * Math.abs(Number(v)) })} disabled={frozen} aria-label={t('Menge')} />
+                        <Input type="number" value={Math.abs(x.qty)} onChange={(v) => setItem(n, { qty: sign * Math.abs(Number(v)) })} disabled={frozen} aria-label={hvacSimple ? 'Qty' : t('Menge')} />
                       </td>
+                      {!hvacSimple && (
+                        <td>
+                          <Select value={x.unit ?? 'C62'} onChange={(v) => setItem(n, { unit: v })} aria={t('Einheit')} options={(cfg.data?.units ?? [{ code: 'C62', label: 'Stk.' }]).map((u: any) => [u.code, t(u.label)] as [string, string])} />
+                        </td>
+                      )}
                       <td>
-                        <Select value={x.unit ?? 'C62'} onChange={(v) => setItem(n, { unit: v })} aria={t('Einheit')} options={(cfg.data?.units ?? [{ code: 'C62', label: 'Stk.' }]).map((u: any) => [u.code, t(u.label)] as [string, string])} />
+                        <PriceInput cents={x.price_cents} onChange={(c) => setItem(n, { price_cents: c })} disabled={frozen} simple={hvacSimple} />
                       </td>
-                      <td>
-                        <PriceInput cents={x.price_cents} onChange={(c) => setItem(n, { price_cents: c })} disabled={frozen} />
-                      </td>
-                      {mode === 'standard' && (
+                      {!hvacSimple && mode === 'standard' && (
                         <td>
                           <Input type="number" value={x.tax_rate} onChange={(v) => setItem(n, { tax_rate: Number(v) })} disabled={frozen} aria-label={t('USt %')} />
                         </td>
                       )}
-                      <td style={{ textAlign: 'right' }}>{money(lineCents(x), i.currency)}</td>
+                      <td style={{ textAlign: 'right' }}>{money(lineCents(x), hvacSimple ? (i.currency || 'USD') : i.currency)}</td>
                       <td>
                         {!frozen && i.items.length > 1 && (
                           <button className="icon-btn" onClick={() => set({ items: i.items.filter((_: any, j: number) => j !== n) })} aria-label={t('Position entfernen')}>
@@ -449,10 +457,13 @@ function InvoiceEditorFor({ id }: { id: string }) {
             </div>
             {!frozen && (
               <div className="row" style={{ marginTop: 8 }}>
-                <button className="btn small secondary" onClick={() => set({ items: [...i.items, { name: '', qty: sign, price_cents: 0, tax_rate: mode === 'standard' ? (i.items[0]?.tax_rate ?? 19) : 0 }] })}>
-                  + {t('Position')}
+                <button
+                  className="btn small secondary"
+                  onClick={() => set({ items: [...i.items, { name: '', qty: sign, price_cents: 0, tax_rate: hvacSimple ? 0 : mode === 'standard' ? (i.items[0]?.tax_rate ?? 19) : 0 }] })}
+                >
+                  + {hvacSimple ? 'Add Item' : t('Position')}
                 </button>
-                {(products.data ?? []).length > 0 && (
+                {!hvacSimple && (products.data ?? []).length > 0 && (
                   <div style={{ width: 240 }}>
                     <Select
                       value=""
@@ -470,10 +481,10 @@ function InvoiceEditorFor({ id }: { id: string }) {
             <table className="totals" style={{ marginLeft: 'auto', marginTop: 12, minWidth: 260 }}>
               <tbody>
                 <tr>
-                  <td>{mode === 'standard' ? t('Netto') : t('Summe')}</td>
-                  <td style={{ textAlign: 'right' }}>{money(tot.sub, i.currency)}</td>
+                  <td>{hvacSimple ? 'Subtotal' : mode === 'standard' ? t('Netto') : t('Summe')}</td>
+                  <td style={{ textAlign: 'right' }}>{money(tot.sub, hvacSimple ? (i.currency || 'USD') : i.currency)}</td>
                 </tr>
-                {mode === 'standard' &&
+                {!hvacSimple && mode === 'standard' &&
                   tot.groups
                     .filter((g) => g.rate > 0 || g.tax !== 0)
                     .map((g) => (
@@ -484,10 +495,10 @@ function InvoiceEditorFor({ id }: { id: string }) {
                     ))}
                 <tr>
                   <td>
-                    <strong>{t('Gesamt')}</strong>
+                    <strong>{hvacSimple ? 'Total' : t('Gesamt')}</strong>
                   </td>
                   <td style={{ textAlign: 'right' }}>
-                    <strong>{money(tot.total, i.currency)}</strong>
+                    <strong>{money(tot.total, hvacSimple ? (i.currency || 'USD') : i.currency)}</strong>
                   </td>
                 </tr>
                 {i.deducted_cents > 0 && (
@@ -575,14 +586,14 @@ function InvoiceEditorFor({ id }: { id: string }) {
               </p>
             )}
           </div>
-          <PaymentsBox inv={i} onChanged={() => inv.reload()} />
+          {hvacSimple ? <HvacPaymentsBox inv={i} onChanged={() => inv.reload()} /> : <PaymentsBox inv={i} onChanged={() => inv.reload()} />}
           {!hvacSimple && <DocsBox inv={i} />}
           {!hvacSimple && <AuditBox inv={i} />}
         </div>
       </div>
 
-      {modal === 'finalise' && <FinaliseModal inv={i} onClose={() => setModal(null)} onDone={done} />}
-      {modal === 'send' && <FinaliseModal send email={contact?.email} inv={i} onClose={() => setModal(null)} onDone={done} />}
+      {!hvacSimple && modal === 'finalise' && <FinaliseModal inv={i} onClose={() => setModal(null)} onDone={done} />}
+      {!hvacSimple && modal === 'send' && <FinaliseModal send email={contact?.email} inv={i} onClose={() => setModal(null)} onDone={done} />}
       {modal === 'storno' && (
         <StornoModal
           inv={i}
@@ -594,7 +605,7 @@ function InvoiceEditorFor({ id }: { id: string }) {
         />
       )}
       {modal === 'credit' && <CreditNoteModal inv={i} onClose={() => setModal(null)} />}
-      {modal === 'pay' && <PaymentModal inv={i} onClose={() => setModal(null)} onDone={done} />}
+      {modal === 'pay' && (hvacSimple ? <HvacPaymentModal inv={i} onClose={() => setModal(null)} onDone={done} /> : <PaymentModal inv={i} onClose={() => setModal(null)} onDone={done} />)}
       {modal === 'convert' && <ConvertModal inv={i} onClose={() => setModal(null)} />}
     </>
   );
@@ -747,11 +758,105 @@ function Subscriptions() {
   );
 }
 
-function PriceInput({ cents, onChange, disabled }: { cents: number; onChange: (c: number) => void; disabled?: boolean }) {
+function PriceInput({ cents, onChange, disabled, simple }: { cents: number; onChange: (c: number) => void; disabled?: boolean; simple?: boolean }) {
   const t = useT('invoices');
-  const [v, setV] = useState(fromCents(cents));
-  useEffect(() => setV(fromCents(cents)), [cents]);
-  return <input value={v} disabled={disabled} inputMode="decimal" aria-label={t('Preis (€)')} onChange={(e) => setV(e.target.value)} onBlur={() => onChange(toCents(v))} />;
+  const fmt = (c: number) => (simple ? (Number(c || 0) / 100).toFixed(2) : fromCents(c));
+  const parse = (raw: string) => (simple ? Math.round((parseFloat(raw.replace(/[^\d.-]/g, '')) || 0) * 100) : toCents(raw));
+  const [v, setV] = useState(() => fmt(cents));
+  useEffect(() => setV(fmt(cents)), [cents, simple]);
+  return <input value={v} disabled={disabled} inputMode="decimal" aria-label={simple ? 'Price ($)' : t('Preis (€)')} onChange={(e) => setV(e.target.value)} onBlur={() => onChange(parse(v))} />;
+}
+
+function HvacPaymentsBox({ inv, onChanged }: { inv: any; onChanged: () => void }) {
+  const list: any[] = inv.payments ?? [];
+  if (!list.length) return null;
+  return (
+    <div className="card" style={{ marginTop: 12 }}>
+      <h3 style={{ marginTop: 0 }}>Payments Received</h3>
+      {list.map((p) => (
+        <div key={p.id} className="row" style={{ justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--line)' }}>
+          <div>
+            <strong>{money(p.amount_cents, inv.currency || 'USD')}</strong>
+            <span className="muted small"> · {p.method || 'Card'}{p.paid_at ? ` · ${d(p.paid_at)}` : ''}</span>
+          </div>
+          {!inv.paid_at && (
+            <button className="btn small ghost" onClick={() => act(() => api.del(`/api/invoices/${inv.id}/payments/${p.id}`), 'Removed').then(onChanged)}>
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function HvacPaymentModal({ inv, onClose, onDone }: { inv: any; onClose: () => void; onDone: (r: any) => void }) {
+  const remaining = Math.max(0, (inv.total_cents ?? 0) - (inv.paid_cents ?? 0));
+  const [amount, setAmount] = useState(((remaining || inv.total_cents || 0) / 100).toFixed(2));
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [method, setMethod] = useState('Card');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    setBusy(true);
+    const cents = Math.round((parseFloat(amount.replace(/[^\d.-]/g, '')) || 0) * 100);
+    const r = await act(
+      () =>
+        api.post<any>(`/api/invoices/${inv.id}/payments`, {
+          amount_cents: cents,
+          paid_at: date ? `${date}T12:00:00.000Z` : undefined,
+          method,
+          note,
+          skonto: false,
+        }),
+      'Payment recorded',
+    );
+    setBusy(false);
+    if (r) onDone(r.invoice ?? r);
+  };
+
+  return (
+    <Modal
+      title={`Mark ${inv.number || 'Invoice'} Paid`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn" disabled={busy} onClick={submit} style={{ minHeight: 44 }}>
+            ✓ Record Payment
+          </button>
+        </>
+      }
+    >
+      <Field label="Amount ($)">
+        <Input value={amount} onChange={setAmount} inputMode="decimal" />
+      </Field>
+      <div className="grid2">
+        <Field label="Date">
+          <Input type="date" value={date} onChange={setDate} />
+        </Field>
+        <Field label="Payment Method">
+          <Select
+            value={method}
+            onChange={setMethod}
+            options={[
+              ['Card', 'Card'],
+              ['Cash', 'Cash'],
+              ['Check', 'Check'],
+              ['Bank Transfer', 'Bank Transfer'],
+              ['Zelle', 'Zelle'],
+            ]}
+          />
+        </Field>
+      </div>
+      <Field label="Note (optional)">
+        <Input value={note} onChange={setNote} placeholder="e.g. Paid on site to tech" />
+      </Field>
+    </Modal>
+  );
 }
 
 export function Products() {

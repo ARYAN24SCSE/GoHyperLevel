@@ -239,8 +239,14 @@ export function findContacts(app: App, locationId: string, f: { tags?: string[];
     params.push(t);
   }
   if (f.q) {
-    where.push(`(first_name || ' ' || last_name || ' ' || email || ' ' || phone || ' ' || company) LIKE ?`);
-    params.push(`%${f.q}%`);
+    const digits = f.q.replace(/\D/g, '');
+    if (digits.length >= 4 && /^[\d\s\-()+.]+$/.test(f.q.trim())) {
+      where.push(`((first_name || ' ' || last_name || ' ' || email || ' ' || phone || ' ' || company) LIKE ? OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, '-', ''), ' ', ''), '(', ''), ')', ''), '+', '') LIKE ?)`);
+      params.push(`%${f.q}%`, `%${digits}%`);
+    } else {
+      where.push(`(first_name || ' ' || last_name || ' ' || email || ' ' || phone || ' ' || company) LIKE ?`);
+      params.push(`%${f.q}%`);
+    }
   }
   const access = f.who ? resolve(app, { ...f.who, locationId }) : null;
   const scope = scopeClause(access, 'contacts', 'contacts');

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, channelIcon } from '../icons';
-import { api, ago, d, dt, euro, msgStatus, name } from '../api';
-import { formatHvacTag, formatRelativeTime, useHvacSimple } from '../utils/hvacSimpleMode';
+import { api, ago, d, dt, euro, money, msgStatus, name } from '../api';
+import { formatHvacTag, formatRelativeTime, formatServiceType, useHvacSimple } from '../utils/hvacSimpleMode';
 import { ElsewhereHint } from './AgencyLists';
 import { AiComposerAddon } from './AiAssistant';
 import { MessageMedia, useMetaComposer, type ExtraChannel } from './MetaInbox';
@@ -587,90 +587,141 @@ export function ContactDetail({ id }: { id: string }) {
     </Field>
   );
 
+  const hvacHiddenFields = new Set(['website', 'date_of_birth', 'source']);
+  const hvacFieldLabels: Record<string, string> = {
+    first_name: 'First Name',
+    last_name: 'Last Name',
+    email: 'Email',
+    phone: 'Phone',
+    company: 'Company',
+    address: 'Address',
+    city: 'City',
+    zip: 'ZIP Code',
+  };
+  const visibleFields = hvacSimple ? FIELDS.filter(([k]) => !hvacHiddenFields.has(k)) : FIELDS;
+
   return (
     <>
-      <PageHead title={c.name} sub={t('Angelegt {date} · Quelle: {source}', { date: dt(c.created_at), source: c.source || '–' })}>
+      <PageHead
+        title={c.name}
+        sub={hvacSimple ? `Added ${formatRelativeTime(c.created_at)}` : t('Angelegt {date} · Quelle: {source}', { date: dt(c.created_at), source: c.source || '–' })}
+      >
         <Link to="contacts" className="btn secondary">
-          ← {t('Kontakte')}
+          ← {hvacSimple ? 'Customers' : t('Kontakte')}
         </Link>
-        <CanvasPin kind="contact" id={id} name={c.name} />
-        <a className="btn secondary" data-tour="contact-privacy-export" href={`/api/contacts/${encodeURIComponent(id)}/privacy-export?locationId=${encodeURIComponent(localStorage.getItem('pghl.location') ?? '')}`} title={t('Alle gespeicherten Daten dieser Person als Datei (Art. 15 DSGVO)')}>
-          {t('DSGVO-Auskunft')}
-        </a>
-        <button className="btn secondary" data-tour="contact-privacy-erase" onClick={() => setErase(true)} title={t('In allen Bereichen löschen (Art. 17 DSGVO)')}>
-          {t('DSGVO-Löschung')}
-        </button>
+        {!hvacSimple && <CanvasPin kind="contact" id={id} name={c.name} />}
+        {!hvacSimple && (
+          <a className="btn secondary" data-tour="contact-privacy-export" href={`/api/contacts/${encodeURIComponent(id)}/privacy-export?locationId=${encodeURIComponent(localStorage.getItem('pghl.location') ?? '')}`} title={t('Alle gespeicherten Daten dieser Person als Datei (Art. 15 DSGVO)')}>
+            {t('DSGVO-Auskunft')}
+          </a>
+        )}
+        {!hvacSimple && (
+          <button className="btn secondary" data-tour="contact-privacy-erase" onClick={() => setErase(true)} title={t('In allen Bereichen löschen (Art. 17 DSGVO)')}>
+            {t('DSGVO-Löschung')}
+          </button>
+        )}
         <button
           className="btn danger"
           onClick={async () => {
-            if (confirmAsk(t('Kontakt endgültig löschen?')) && (await act(() => api.del(`/api/contacts/${id}`), t('Gelöscht')))) navigate('contacts');
+            if (confirmAsk(hvacSimple ? 'Delete this customer permanently?' : t('Kontakt endgültig löschen?')) && (await act(() => api.del(`/api/contacts/${id}`), hvacSimple ? 'Deleted' : t('Gelöscht')))) navigate('contacts');
           }}
         >
-          {t('Löschen')}
+          {hvacSimple ? 'Delete' : t('Löschen')}
         </button>
       </PageHead>
       {erase && <PrivacyErase contact={c} onClose={() => setErase(false)} />}
-      <Later>
-        <ContactDupeBanner contactId={id} />
-      </Later>
+      {!hvacSimple && (
+        <Later>
+          <ContactDupeBanner contactId={id} />
+        </Later>
+      )}
       <div className="row" style={{ alignItems: 'flex-start' }}>
         <div className="card" style={{ flex: '1 1 300px', maxWidth: 380 }} data-tour="contact-card">
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h2>{t('Kontaktdaten')}</h2>
+            <h2>{hvacSimple ? 'Customer Info' : t('Kontaktdaten')}</h2>
             {edit ? (
               <div className="actions">
                 <button className="btn small secondary" onClick={() => setEdit(null)}>
-                  {t('Abbrechen')}
+                  {hvacSimple ? 'Cancel' : t('Abbrechen')}
                 </button>
                 <button className="btn small" onClick={async () => (await save(edit), setEdit(null))}>
-                  {t('Speichern')}
+                  {hvacSimple ? 'Save' : t('Speichern')}
                 </button>
               </div>
             ) : (
               <button className="btn small secondary" onClick={() => setEdit({ ...Object.fromEntries(FIELDS.map(([k]) => [k, c[k] ?? ''])), custom: { ...c.custom } })}>
-                {t('Bearbeiten')}
+                {hvacSimple ? 'Edit' : t('Bearbeiten')}
               </button>
             )}
           </div>
           {edit ? (
-            <>
-              {FIELDS.filter(([k]) => isMain(k)).map(([k, l]) => fieldInput(k, l))}
-              {/* Einfach-Modus: address, birthday, source and custom fields behind "Weitere Felder" – open when one holds a value
-                  (the source does not count: forms and imports set it, and the page head shows it anyway) */}
-              <MoreFields id="contact-edit" values={[...FIELDS.filter(([k]) => !isMain(k) && k !== 'source').map(([k]) => edit[k]), ...Object.values(edit.custom ?? {})]} count={FIELDS.filter(([k]) => !isMain(k)).length + (fields.data ?? []).length}>
-                {FIELDS.filter(([k]) => !isMain(k)).map(([k, l]) => fieldInput(k, l))}
-                {(fields.data ?? []).length > 0 && <hr />}
-                {(fields.data ?? []).map((f) => (
-                  <Field key={f.id} label={f.label}>
-                    {f.type === 'select' ? (
-                      <Select value={edit.custom[f.key]} onChange={(v) => setEdit({ ...edit, custom: { ...edit.custom, [f.key]: v } })} placeholder="–" options={f.options} />
-                    ) : f.type === 'textarea' ? (
-                      <Textarea value={edit.custom[f.key]} onChange={(v) => setEdit({ ...edit, custom: { ...edit.custom, [f.key]: v } })} />
-                    ) : (
-                      <Input value={edit.custom[f.key]} type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'} onChange={(v) => setEdit({ ...edit, custom: { ...edit.custom, [f.key]: v } })} />
-                    )}
+            hvacSimple ? (
+              <>
+                {visibleFields.map(([k, l]) => (
+                  <Field key={k} label={hvacFieldLabels[k] ?? t(l)}>
+                    <Input value={edit[k]} onChange={(v) => setEdit({ ...edit, [k]: v })} type="text" />
                   </Field>
                 ))}
-              </MoreFields>
-            </>
+              </>
+            ) : (
+              <>
+                {FIELDS.filter(([k]) => isMain(k)).map(([k, l]) => fieldInput(k, l))}
+                {/* Einfach-Modus: address, birthday, source and custom fields behind "Weitere Felder" – open when one holds a value
+                    (the source does not count: forms and imports set it, and the page head shows it anyway) */}
+                <MoreFields id="contact-edit" values={[...FIELDS.filter(([k]) => !isMain(k) && k !== 'source').map(([k]) => edit[k]), ...Object.values(edit.custom ?? {})]} count={FIELDS.filter(([k]) => !isMain(k)).length + (fields.data ?? []).length}>
+                  {FIELDS.filter(([k]) => !isMain(k)).map(([k, l]) => fieldInput(k, l))}
+                  {(fields.data ?? []).length > 0 && <hr />}
+                  {(fields.data ?? []).map((f) => (
+                    <Field key={f.id} label={f.label}>
+                      {f.type === 'select' ? (
+                        <Select value={edit.custom[f.key]} onChange={(v) => setEdit({ ...edit, custom: { ...edit.custom, [f.key]: v } })} placeholder="–" options={f.options} />
+                      ) : f.type === 'textarea' ? (
+                        <Textarea value={edit.custom[f.key]} onChange={(v) => setEdit({ ...edit, custom: { ...edit.custom, [f.key]: v } })} />
+                      ) : (
+                        <Input value={edit.custom[f.key]} type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'} onChange={(v) => setEdit({ ...edit, custom: { ...edit.custom, [f.key]: v } })} />
+                      )}
+                    </Field>
+                  ))}
+                </MoreFields>
+              </>
+            )
           ) : (
             <>
-              {FIELDS.map(([k, l]) =>
+              {visibleFields.map(([k, l]) =>
                 c[k] ? (
                   <div key={k} style={{ marginBottom: 8 }}>
-                    <div className="muted small">{t(l)}</div>
+                    <div className="muted small">{hvacSimple ? (hvacFieldLabels[k] ?? t(l)) : t(l)}</div>
                     <div>{k === 'email' ? <a href={`mailto:${c[k]}`}>{c[k]}</a> : k === 'phone' ? <a href={`tel:${c[k]}`}>{c[k]}</a> : c[k]}</div>
                   </div>
                 ) : null,
               )}
-              {(fields.data ?? []).some((f) => c.custom?.[f.key] !== undefined && c.custom?.[f.key] !== '') && <hr />}
-              {(fields.data ?? []).map((f) =>
-                c.custom?.[f.key] !== undefined && c.custom?.[f.key] !== '' ? (
-                  <div key={f.id} style={{ marginBottom: 8 }}>
-                    <div className="muted small">{f.label}</div>
-                    <div>{String(c.custom[f.key])}</div>
-                  </div>
-                ) : null,
+              {hvacSimple ? (
+                <>
+                  {c.custom?.service_type && (
+                    <div style={{ marginBottom: 8 }}>
+                      <div className="muted small">Service Needed</div>
+                      <div>{formatServiceType(String(c.custom.service_type))}</div>
+                    </div>
+                  )}
+                  {(c.custom?.preferred_language || (c.tags ?? []).some((tg: string) => tg === 'lang:es' || tg === 'lang:en')) && (
+                    <div style={{ marginBottom: 8 }}>
+                      <div className="muted small">Language</div>
+                      <div>{c.custom?.preferred_language === 'es' || (c.tags ?? []).includes('lang:es') ? 'Spanish (ES)' : 'English (EN)'}</div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {(fields.data ?? []).some((f) => c.custom?.[f.key] !== undefined && c.custom?.[f.key] !== '') && <hr />}
+                  {(fields.data ?? []).map((f) =>
+                    c.custom?.[f.key] !== undefined && c.custom?.[f.key] !== '' ? (
+                      <div key={f.id} style={{ marginBottom: 8 }}>
+                        <div className="muted small">{f.label}</div>
+                        <div>{String(c.custom[f.key])}</div>
+                      </div>
+                    ) : null,
+                  )}
+                </>
               )}
             </>
           )}
@@ -695,8 +746,9 @@ export function ContactDetail({ id }: { id: string }) {
               <ContactTagInput value={c.tags} onChange={(v) => save({ tags: v })} suggestions={tags} />
             )}
           </Field>
-          <Check checked={!!c.dnd} onChange={(v) => save({ dnd: v })} label={t('Nicht stören (keine Kampagnen/Workflows)')} />
-          <hr />
+          {!hvacSimple && <Check checked={!!c.dnd} onChange={(v) => save({ dnd: v })} label={t('Nicht stören (keine Kampagnen/Workflows)')} />}
+          {!hvacSimple && <hr />}
+          {!hvacSimple && (
           <MoreFields id="contact-automation" label={t('Workflows & Sequenzen')}>
           <Field label={t('In Workflow aufnehmen')} tour="contact-workflow">
             <div className="row">
@@ -712,16 +764,28 @@ export function ContactDetail({ id }: { id: string }) {
             <ContactSequences contactId={id} />
           </Later>
           </MoreFields>
+          )}
           <div className="actions" data-tour="contact-actions">
             <CallButton contactId={id} phone={c.phone} onStarted={() => (msgs.reload(), reload())} />
-            <button className="btn small secondary" onClick={() => act(() => api.post('/api/reviews/request', { contact_id: id }), t('Bewertungsanfrage gesendet')).then(() => msgs.reload())}>
-              <Icon name="reviews" /> {t('Bewertung anfragen')}
-            </button>
-            <button className="btn small secondary" onClick={async () => {
-              const inv = await act(() => api.post('/api/invoices', { contact_id: id, items: [{ name: t('Leistung'), qty: 1, price_cents: 0 }] }));
-              if (inv) navigate(`invoices/${inv.id}`);
-            }}>
-              <Icon name="invoices" /> {t('Rechnung')}
+            {!hvacSimple && (
+              <button className="btn small secondary" onClick={() => act(() => api.post('/api/reviews/request', { contact_id: id }), t('Bewertungsanfrage gesendet')).then(() => msgs.reload())}>
+                <Icon name="reviews" /> {t('Bewertung anfragen')}
+              </button>
+            )}
+            <button
+              className="btn small secondary"
+              onClick={async () => {
+                const inv = await act(() =>
+                  api.post('/api/invoices', {
+                    contact_id: id,
+                    ...(hvacSimple ? { currency: 'USD', tax_mode: 'exempt' } : {}),
+                    items: [{ name: hvacSimple ? 'HVAC Service' : t('Leistung'), qty: 1, price_cents: 0, ...(hvacSimple ? { tax_rate: 0 } : {}) }],
+                  }),
+                );
+                if (inv) navigate(`invoices/${inv.id}`);
+              }}
+            >
+              <Icon name="invoices" /> {hvacSimple ? 'New Invoice' : t('Rechnung')}
             </button>
           </div>
         </div>
@@ -730,13 +794,22 @@ export function ContactDetail({ id }: { id: string }) {
           <div className="card" style={{ padding: 0 }} data-tour="contact-timeline">
             <div style={{ padding: '6px 14px 0' }}>
               <Tabs
-                tabs={[
-                  ['activity', t('Aktivität')],
-                  ['messages', t('Nachrichten ({n})', { n: msgs.data?.length ?? 0 })],
-                  ['notes', t('Notizen ({n})', { n: c.notes.length })],
-                  ['tasks', t('Aufgaben ({n})', { n: c.tasks.filter((x: any) => !x.done).length })],
-                  ['consent', t('Einwilligung')],
-                ]}
+                tabs={
+                  hvacSimple
+                    ? [
+                        ['activity', 'History'],
+                        ['messages', `Messages (${msgs.data?.length ?? 0})`],
+                        ['notes', `Notes (${c.notes.length})`],
+                        ['tasks', `Tasks (${c.tasks.filter((x: any) => !x.done).length})`],
+                      ]
+                    : [
+                        ['activity', t('Aktivität')],
+                        ['messages', t('Nachrichten ({n})', { n: msgs.data?.length ?? 0 })],
+                        ['notes', t('Notizen ({n})', { n: c.notes.length })],
+                        ['tasks', t('Aufgaben ({n})', { n: c.tasks.filter((x: any) => !x.done).length })],
+                        ['consent', t('Einwilligung')],
+                      ]
+                }
                 value={tab}
                 onChange={setTab}
               />
@@ -809,12 +882,12 @@ export function ContactDetail({ id }: { id: string }) {
         </div>
 
         <div style={{ flex: '1 1 260px', maxWidth: 340 }}>
-          <PluginPanels on="contact" entityId={id} />
+          {!hvacSimple && <PluginPanels on="contact" entityId={id} />}
           <div className="card">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <h2>{t('Opportunities')}</h2>
+              <h2>{hvacSimple ? 'Jobs' : t('Opportunities')}</h2>
               {pipelines.data?.[0] && (
-                <button className="btn small secondary" aria-label={t('Opportunity anlegen')} onClick={() => act(() => api.post('/api/opportunities', { pipeline_id: pipelines.data![0].id, contact_id: id }), t('Angelegt')).then(() => opps.reload())}>
+                <button className="btn small secondary" aria-label={hvacSimple ? 'New Job' : t('Opportunity anlegen')} onClick={() => act(() => api.post('/api/opportunities', { pipeline_id: pipelines.data![0].id, contact_id: id, ...(hvacSimple ? { currency: 'USD' } : {}) }), hvacSimple ? 'Job created' : t('Angelegt')).then(() => opps.reload())}>
                   +
                 </button>
               )}
@@ -823,19 +896,19 @@ export function ContactDetail({ id }: { id: string }) {
               const p = pipelines.data?.find((x) => x.id === o.pipeline_id);
               return (
                 <div key={o.id} style={{ marginBottom: 10 }}>
-                  <Link to={`/app/opportunities?pipeline=${o.pipeline_id}`}>{o.name}</Link> <Badge tone={o.status === 'won' ? 'green' : o.status === 'lost' ? 'red' : 'blue'}>{OPP_STATUS[o.status] ? t(OPP_STATUS[o.status]) : o.status}</Badge>
+                  <Link to={`/app/opportunities?pipeline=${o.pipeline_id}`}>{o.name}</Link> <Badge tone={o.status === 'won' ? 'green' : o.status === 'lost' ? 'red' : 'blue'}>{hvacSimple ? (o.status === 'won' ? 'Paid / Done' : o.status === 'lost' ? 'Lost' : 'Active') : OPP_STATUS[o.status] ? t(OPP_STATUS[o.status]) : o.status}</Badge>
                   <div className="muted small">
-                    {p?.name} · {p?.stages.find((s: any) => s.id === o.stage_id)?.name} · {euro(o.value)}
+                    {p?.name} · {p?.stages.find((s: any) => s.id === o.stage_id)?.name} · {hvacSimple ? money(o.value, o.currency || 'USD') : euro(o.value)}
                   </div>
                 </div>
               );
             })}
-            {!opps.data?.length && <p className="muted">{t('Keine.')}</p>}
+            {!opps.data?.length && <p className="muted">{hvacSimple ? 'No jobs yet.' : t('Keine.')}</p>}
           </div>
           {/* no appointments: no card saying so */}
           {(appts.data ?? []).length > 0 && (
             <div className="card">
-              <h2>{t('Termine')}</h2>
+              <h2>{hvacSimple ? 'Appointments' : t('Termine')}</h2>
               {(appts.data ?? []).map((a) => (
                 <div key={a.id} style={{ marginBottom: 8 }}>
                   {dt(a.start_at)} <Badge tone={a.status === 'cancelled' || a.status === 'noshow' ? 'red' : a.status === 'showed' ? 'green' : 'blue'}>{APPT_STATUS[a.status] ? t(APPT_STATUS[a.status]) : a.status}</Badge>
@@ -844,16 +917,18 @@ export function ContactDetail({ id }: { id: string }) {
               ))}
             </div>
           )}
-          <ContactFollowUp contactId={id} />
-          {!simple && <ContactLeadScore contactId={id} />}
-          <AssociationsPanel type="contact" id={id} title={t('Firmen & Verknüpfungen')} exclude={['opportunity', 'task']} onChange={reload} />
+          {!hvacSimple && <ContactFollowUp contactId={id} />}
+          {!hvacSimple && !simple && <ContactLeadScore contactId={id} />}
+          {!hvacSimple && <AssociationsPanel type="contact" id={id} title={t('Firmen & Verknüpfungen')} exclude={['opportunity', 'task']} onChange={reload} />}
           {/* Einfach-Modus: lead score, service, courses and origin behind one toggle (Profi: in place, as always) */}
-          <MoreFields id="contact-side" label={t('Mehr zum Kontakt')}>
-            {simple && <ContactLeadScore contactId={id} />}
-            <ContactService contactId={id} />
-            <ContactCourses contactId={id} />
-            <ContactAttribution contactId={id} />
-          </MoreFields>
+          {!hvacSimple && (
+            <MoreFields id="contact-side" label={t('Mehr zum Kontakt')}>
+              {simple && <ContactLeadScore contactId={id} />}
+              <ContactService contactId={id} />
+              <ContactCourses contactId={id} />
+              <ContactAttribution contactId={id} />
+            </MoreFields>
+          )}
         </div>
       </div>
     </>

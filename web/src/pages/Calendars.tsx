@@ -366,46 +366,72 @@ function SyncTab({ cal }: { cal: any }) {
 
 function BookModal({ calendars, onClose, onSaved }: { calendars: any[]; onClose: () => void; onSaved: () => void }) {
   const t = useT('calendar');
-  const [f, setF] = useState<any>({ calendar_id: calendars[0]?.id, start: '', email: '', first_name: '', blocked: false, end: '', title: '' });
+  const hvacSimple = useHvacSimple();
+  const [f, setF] = useState<any>({ calendar_id: calendars[0]?.id, start: '', email: '', phone: '', first_name: '', last_name: '', blocked: false, end: '', title: '', notes: '' });
   const save = async () => {
     const body = f.blocked
       ? { calendar_id: f.calendar_id, blocked: true, title: f.title, start: new Date(f.start).toISOString(), end: new Date(f.end).toISOString() }
-      : { calendar_id: f.calendar_id, start: new Date(f.start).toISOString(), contact: { email: f.email, first_name: f.first_name, last_name: f.last_name }, notes: f.notes, force: true };
-    const r = await act(() => api.post('/api/appointments', body), t('Eingetragen'));
+      : {
+          calendar_id: f.calendar_id,
+          start: new Date(f.start).toISOString(),
+          contact: { email: f.email, phone: f.phone, first_name: f.first_name, last_name: f.last_name },
+          notes: f.notes,
+          force: true,
+        };
+    const r = await act(() => api.post('/api/appointments', body), hvacSimple ? 'Appointment booked' : t('Eingetragen'));
     if (r) onSaved();
   };
+  const calLabel = (c: any) => {
+    if (!hvacSimple) return c.name;
+    return /install|estimate|new ac|replacement/i.test(String(c.name ?? ''))
+      ? `${c.name} (Free Estimate)`
+      : `${c.name} (Paid Service Call)`;
+  };
   return (
-    <Modal title={t('Termin eintragen')} onClose={onClose} footer={<button className="btn" onClick={save}>{t('Speichern')}</button>}>
-      <Field label={t('Kalender')}>
-        <Select value={f.calendar_id} onChange={(v) => setF({ ...f, calendar_id: v })} options={calendars.map((c) => [c.id, c.name])} />
+    <Modal
+      title={hvacSimple ? 'Book Tech Visit' : t('Termin eintragen')}
+      onClose={onClose}
+      footer={
+        <button className="btn" style={hvacSimple ? { minHeight: 44 } : undefined} onClick={save}>
+          {hvacSimple ? 'Save Appointment' : t('Speichern')}
+        </button>
+      }
+    >
+      <Field label={hvacSimple ? 'Booking Type' : t('Kalender')}>
+        <Select value={f.calendar_id} onChange={(v) => setF({ ...f, calendar_id: v })} options={calendars.map((c) => [c.id, calLabel(c)])} />
       </Field>
-      <Check checked={f.blocked} onChange={(v) => setF({ ...f, blocked: v })} label={t('Zeit blockieren (kein Kontakt)')} />
+      {!hvacSimple && <Check checked={f.blocked} onChange={(v) => setF({ ...f, blocked: v })} label={t('Zeit blockieren (kein Kontakt)')} />}
       <div className="grid2">
-        <Field label={t('Beginn')}>
+        <Field label={hvacSimple ? 'Start Date & Time' : t('Beginn')}>
           <Input type="datetime-local" value={f.start} onChange={(v) => setF({ ...f, start: v })} />
         </Field>
-        {f.blocked && (
+        {!hvacSimple && f.blocked && (
           <Field label={t('Ende')}>
             <Input type="datetime-local" value={f.end} onChange={(v) => setF({ ...f, end: v })} />
           </Field>
         )}
       </div>
-      {f.blocked ? (
+      {f.blocked && !hvacSimple ? (
         <Field label={t('Titel')}>
           <Input value={f.title} onChange={(v) => setF({ ...f, title: v })} placeholder={t('Urlaub')} />
         </Field>
       ) : (
         <div className="grid2">
-          <Field label={t('Vorname')}>
+          <Field label={hvacSimple ? 'First Name' : t('Vorname')}>
             <Input value={f.first_name} onChange={(v) => setF({ ...f, first_name: v })} />
           </Field>
-          <Field label={t('Nachname')}>
+          <Field label={hvacSimple ? 'Last Name' : t('Nachname')}>
             <Input value={f.last_name} onChange={(v) => setF({ ...f, last_name: v })} />
           </Field>
-          <Field label={t('E-Mail')}>
+          {hvacSimple && (
+            <Field label="Phone">
+              <Input value={f.phone} onChange={(v) => setF({ ...f, phone: v })} placeholder="(305) 555-0100" />
+            </Field>
+          )}
+          <Field label={hvacSimple ? 'Email (optional)' : t('E-Mail')}>
             <Input value={f.email} onChange={(v) => setF({ ...f, email: v })} />
           </Field>
-          <Field label={t('Notiz')}>
+          <Field label={hvacSimple ? 'Address / Issue Notes' : t('Notiz')}>
             <Input value={f.notes} onChange={(v) => setF({ ...f, notes: v })} />
           </Field>
         </div>

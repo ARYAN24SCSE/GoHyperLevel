@@ -6,6 +6,7 @@ import { can, useSession } from '../session';
 import { AgendaList, MonthGrid, TimeGrid, type Column, type DayBucket, type Drop } from './CalendarGrid';
 import { ApptDrawer, BookDialog, ConflictDialog, ScopeDialog, STATUS, type Scope, type Slot } from './CalendarDrawer';
 import { addDays, hm, hourRange, multiDay, onDay, rangeOf, shift, taskDue, todayIn, wall, zoned, type Appt, type Cal, type Issue, type TaskItem, type View, type ViewData } from './calview-model';
+import { isHvacSimple, useHvacSimple } from '../utils/hvacSimpleMode';
 import './calview.css';
 
 /**
@@ -39,10 +40,12 @@ type Pending = { kind: 'conflict'; appt: Appt; start: string; end: string; issue
 
 export function CalendarView({ calendars: initialCals }: { calendars?: Cal[] }) {
   const t = useT('calview');
+  const hvacSimple = useHvacSimple();
   const session = useSession();
-  const tz = session.locations.find((l) => l.id === session.locationId)?.timezone || 'Europe/Berlin';
+  const tz = session.locations.find((l) => l.id === session.locationId)?.timezone || (isHvacSimple() ? 'America/New_York' : 'Europe/Berlin');
   const [prefs, setPrefsState] = useState<Prefs>(() => {
     const p = loadPrefs();
+    if (isHvacSimple() && (p.view === 'month' || p.view === 'team')) return { ...p, view: phone() ? 'agenda' : 'week' };
     return phone() && (p.view === 'week' || p.view === 'team') ? { ...p, view: 'agenda' } : p;
   });
   const setPrefs = (p: Partial<Prefs>) =>
@@ -62,7 +65,7 @@ export function CalendarView({ calendars: initialCals }: { calendars?: Cal[] }) 
   const [filters, setFilters] = useState(false);
   const [help, setHelp] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const view = prefs.view;
+  const view = hvacSimple && (prefs.view === 'month' || prefs.view === 'team') ? 'week' : prefs.view;
   const range = useMemo(() => rangeOf(view, anchor, tz), [view, anchor, tz]);
   const mayTasks = can(session, 'contacts');
 
@@ -281,14 +284,17 @@ export function CalendarView({ calendars: initialCals }: { calendars?: Cal[] }) 
         : fmtDate(`${anchor}T12:00:00Z`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
-  const VIEW_LABEL: Record<View, string> = { day: t('Tag'), week: t('Woche'), month: t('Monat'), team: t('Team'), agenda: t('Agenda') };
+  const VIEW_LABEL: Record<View, string> = hvacSimple
+    ? { day: 'Day', week: 'Week', month: 'Month', team: 'Team', agenda: 'List' }
+    : { day: t('Tag'), week: t('Woche'), month: t('Monat'), team: t('Team'), agenda: t('Agenda') };
+  const viewChoices: View[] = hvacSimple ? ['day', 'week', 'agenda'] : ['day', 'week', 'month', 'team', 'agenda'];
 
   return (
     <div className="cv" ref={box} data-presence-surface="calendar-view">
       <div className="cv-bar">
         <div className="cv-nav">
           <button type="button" className="btn small secondary" onClick={() => setAnchor(todayIn(tz))} data-tour="calview-today">
-            {t('Heute')}
+            {hvacSimple ? 'Today' : t('Heute')}
           </button>
           <button type="button" className="icon-btn" onClick={() => setAnchor(shift(view, anchor, -1))} aria-label={t('Zurück')}>
             ‹
@@ -301,38 +307,42 @@ export function CalendarView({ calendars: initialCals }: { calendars?: Cal[] }) 
           </h2>
         </div>
         <div className="cv-views" role="group" aria-label={t('Ansicht')} data-tour="calview-views">
-          {(['day', 'week', 'month', 'team', 'agenda'] as View[]).map((x) => (
+          {viewChoices.map((x) => (
             <button key={x} type="button" className={`cv-vbtn v-${x}${view === x ? ' on' : ''}`} aria-pressed={view === x} onClick={() => setPrefs({ view: x })}>
               {VIEW_LABEL[x]}
             </button>
           ))}
         </div>
         <div className="cv-actions">
-          <button type="button" className={`btn small secondary${filters ? ' on' : ''}`} aria-expanded={filters} onClick={() => setFilters(!filters)} data-tour="calview-filters">
-            {t('Filter & Ebenen')}
-            {prefs.calendars.length + prefs.users.length ? ` (${prefs.calendars.length + prefs.users.length})` : ''}
-          </button>
+          {!hvacSimple && (
+            <button type="button" className={`btn small secondary${filters ? ' on' : ''}`} aria-expanded={filters} onClick={() => setFilters(!filters)} data-tour="calview-filters">
+              {t('Filter & Ebenen')}
+              {prefs.calendars.length + prefs.users.length ? ` (${prefs.calendars.length + prefs.users.length})` : ''}
+            </button>
+          )}
           <button
             type="button"
             className="btn small"
             onClick={() => book(view === 'month' ? (anchor.slice(0, 7) === today.slice(0, 7) ? today : anchor) : anchor, Math.min(23 * 60, (Math.floor(nowW.min / 60) + 1) * 60))}
             data-tour="calview-book"
           >
-            + {t('Termin')}
+            + {hvacSimple ? 'Book Visit' : t('Termin')}
           </button>
-          <button type="button" className="icon-btn" onClick={() => setHelp(!help)} aria-label={t('Tastenkürzel')} aria-expanded={help}>
-            ?
-          </button>
+          {!hvacSimple && (
+            <button type="button" className="icon-btn" onClick={() => setHelp(!help)} aria-label={t('Tastenkürzel')} aria-expanded={help}>
+              ?
+            </button>
+          )}
         </div>
       </div>
-      {help && (
+      {!hvacSimple && help && (
         <p className="cv-help muted small">
           {t(
             'Tastatur: ← → blättern · T heute · D Tag · W Woche · M Monat · P Team · A Agenda · N neuer Termin · Tab zu einem Termin, Enter öffnet, Alt+↑/↓ verschiebt um 15 Minuten, Alt+Umschalt+↑/↓ ändert die Länge, Alt+←/→ verschiebt um einen Tag',
           )}
         </p>
       )}
-      {filters && (
+      {!hvacSimple && filters && (
         <div className="cv-filters">
           <fieldset>
             <legend>{t('Kalender')}</legend>

@@ -7,6 +7,7 @@ import { act, Badge, Modal, pressable } from '../ui';
 import { MoveMenu } from '../xr/MoveMenu';
 import { publishSelection } from '../xr/selection';
 import { closeInfo, LOST_TEXT, sums } from './deal-kit';
+import { formatHvacTag, useHvacSimple } from '../utils/hvacSimpleMode';
 import './deals.css';
 import { DealSmartChips } from './DealSmartTags';
 
@@ -45,6 +46,7 @@ function savePrefs(key: string, p: BoardPrefs) {
 
 export function DealBoard({ pipeline, list, onOpen, onMove }: { pipeline: any; list: any[]; onOpen: (o: any) => void; onMove: (stageId: string, oppId: string) => void }) {
   const t = useT('deals');
+  const hvacSimple = useHvacSimple();
   const session = useSession();
   const key = `pghl.board.${session.user?.id ?? ''}.${pipeline.id}`;
   const [prefs, setPrefsState] = useState<BoardPrefs>(() => loadPrefs(key));
@@ -86,7 +88,7 @@ export function DealBoard({ pipeline, list, onOpen, onMove }: { pipeline: any; l
                 {folded ? '»' : '«'}
               </button>
               <div className="stage-stats muted">
-                <span className="stage-count">{t.plural(items.length, { one: '{n} Deal', other: '{n} Deals' })}</span>
+                <span className="stage-count">{hvacSimple ? `${items.length} ${items.length === 1 ? 'Job' : 'Jobs'}` : t.plural(items.length, { one: '{n} Deal', other: '{n} Deals' })}</span>
                 <span className="stage-sum">{sums(items)}</span>
               </div>
             </div>
@@ -148,20 +150,36 @@ function Resizer({ name, width, onChange }: { name: string; width: number; onCha
 
 export function DealCard({ o, pipeline, onOpen, onMove }: { o: any; pipeline: any; onOpen: (o: any) => void; onMove: (stageId: string, oppId: string) => void }) {
   const t = useT('deals');
-  const close = closeInfo(o);
+  const hvacSimple = useHvacSimple();
+  const close = hvacSimple ? null : closeInfo(o);
+  const cleanTags = hvacSimple
+    ? (o.contact_tags ?? []).map((tg: string) => formatHvacTag(tg)).filter((x: string | null): x is string => !!x).slice(0, 3)
+    : [];
   return (
     <div className="kcard" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', o.id)} {...pressable(() => (publishSelection({ contactId: o.contact_id }), onOpen(o)))}>
       <div>{o.name}</div>
       <div className="row" style={{ justifyContent: 'space-between', marginTop: 4 }}>
         <span className="v">{amount(o.value, o.currency)}</span>
-        {o.status !== 'open' && <Badge tone={o.status === 'won' ? 'green' : 'red'}>{LOST_TEXT[o.status] ? t(LOST_TEXT[o.status]) : o.status}</Badge>}
+        {o.status !== 'open' && <Badge tone={o.status === 'won' ? 'green' : 'red'}>{hvacSimple ? (o.status === 'won' ? 'Paid / Done' : 'Lost') : LOST_TEXT[o.status] ? t(LOST_TEXT[o.status]) : o.status}</Badge>}
       </div>
-      <div className="muted small">{o.email || o.phone}</div>
-      {o.status === 'open' && <DealSmartChips dealId={o.id} pipelineId={pipeline.id} />}
-      {o.contact_tags?.length > 0 && (
-        <div className="deal-tags">
-          <TagChips tags={o.contact_tags} max={3} />
-        </div>
+      <div className="muted small">{o.phone || o.email}</div>
+      {!hvacSimple && o.status === 'open' && <DealSmartChips dealId={o.id} pipelineId={pipeline.id} />}
+      {hvacSimple ? (
+        cleanTags.length > 0 && (
+          <div className="deal-tags">
+            {cleanTags.map((lbl: string) => (
+              <Badge key={lbl} tone={lbl === 'Emergency' ? 'red' : lbl === 'Free Estimate' ? 'green' : 'blue'}>
+                {lbl}
+              </Badge>
+            ))}
+          </div>
+        )
+      ) : (
+        o.contact_tags?.length > 0 && (
+          <div className="deal-tags">
+            <TagChips tags={o.contact_tags} max={3} />
+          </div>
+        )
       )}
       {close && (
         <div className={`deal-close small${close.late ? ' late' : ' muted'}`} title={t('Erwarteter Abschluss')}>
@@ -169,8 +187,8 @@ export function DealCard({ o, pipeline, onOpen, onMove }: { o: any; pipeline: an
           {close.late && ` · ${t('überfällig')}`}
         </div>
       )}
-      {o.status === 'lost' && o.lost_reason && <div className="muted small">{t('Grund: {reason}', { reason: o.lost_reason })}</div>}
-      <MoveMenu what={t('Deal „{name}“', { name: o.name })} current={o.stage_id} targets={pipeline.stages.map((st: any) => ({ id: st.id, label: st.name }))} onMove={(stage) => onMove(stage, o.id)} />
+      {o.status === 'lost' && o.lost_reason && <div className="muted small">{hvacSimple ? `Reason: ${o.lost_reason}` : t('Grund: {reason}', { reason: o.lost_reason })}</div>}
+      {!hvacSimple && <MoveMenu what={t('Deal „{name}“', { name: o.name })} current={o.stage_id} targets={pipeline.stages.map((st: any) => ({ id: st.id, label: st.name }))} onMove={(stage) => onMove(stage, o.id)} />}
     </div>
   );
 }

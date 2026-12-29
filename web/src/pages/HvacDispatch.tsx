@@ -86,16 +86,21 @@ export function HvacDispatch() {
 
   const sendQuickText = async () => {
     if (!textTarget?.contact_id || !textBody.trim()) return;
-    const res = await act(
-      () =>
-        api.post('/api/messages', {
-          contact_id: textTarget.contact_id,
-          channel: 'sms',
-          body: textBody.trim(),
-        }),
-      'Text sent',
+    const res = await act(() =>
+      api.post('/api/messages', {
+        contact_id: textTarget.contact_id,
+        channel: 'sms',
+        body: textBody.trim(),
+      }),
     );
     if (res) {
+      if (res.status === 'failed') {
+        toast(`Could not send: ${res.error || 'SMS error'}`);
+      } else if (res.status === 'logged') {
+        toast('Saved in test mode (Twilio not connected yet)');
+      } else {
+        toast('Text sent');
+      }
       setTextTarget(null);
       setTextBody('');
     }
@@ -318,9 +323,21 @@ export function HvacDispatch() {
           <Field label={textTarget.language === 'es' ? 'Message (Spanish)' : 'Message (English)'}>
             <Input value={textBody} onChange={setTextBody} />
           </Field>
-          <button className="btn" style={TAP_BTN} onClick={sendQuickText}>
-            Send Text
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn" style={TAP_BTN} onClick={sendQuickText}>
+              Send Text
+            </button>
+            {textTarget.contact_id && (
+              <button
+                type="button"
+                className="btn secondary"
+                style={TAP_BTN}
+                onClick={() => navigate(`conversations?contact=${encodeURIComponent(textTarget.contact_id!)}`)}
+              >
+                Open Thread
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -442,6 +459,17 @@ export function HvacDispatch() {
                       </div>
                     )}
                     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                      {ev.contact_id && (
+                        <a
+                          href={`#/conversations?contact=${encodeURIComponent(ev.contact_id)}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(`conversations?contact=${encodeURIComponent(ev.contact_id!)}`);
+                          }}
+                        >
+                          Open Thread
+                        </a>
+                      )}
                       {ev.contact_id && (
                         <a
                           href={`#/contacts/${ev.contact_id}`}

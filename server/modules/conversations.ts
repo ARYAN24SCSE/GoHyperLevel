@@ -1,4 +1,5 @@
 import type { Module } from '../core/app.js';
+import { parseRows } from '../core/db.js';
 import { HttpError, bad, notFound, str, text, clampLimit, type Ctx } from '../core/http.js';
 import { textToHtml } from '../core/template.js';
 import { safeEqual, token } from '../core/util.js';
@@ -54,13 +55,16 @@ export const conversationsModule: Module = {
       }
       // Modules narrow the list (mailbox filter) and decorate its rows (folder badges): conversationFilters / conversationRows.
       for (const f of (app.services.conversationFilters ?? []) as ((ctx: Ctx, where: string[], params: any[]) => void)[]) f(ctx, where, params);
-      const rows = db.all(
-        `SELECT v.*, c.first_name, c.last_name, c.email, c.phone, c.dnd,
-           (SELECT m.channel FROM messages m WHERE m.conversation_id = v.id ORDER BY m.created_at DESC LIMIT 1) AS last_channel
-         FROM conversations v JOIN contacts c ON c.id = v.contact_id
-         WHERE ${where.join(' AND ')} ORDER BY v.last_message_at DESC LIMIT ?`,
-        ...params,
-        clampLimit(ctx.query.get('limit'), 100, 500),
+      const rows = parseRows(
+        db.all(
+          `SELECT v.*, c.first_name, c.last_name, c.email, c.phone, c.dnd, c.tags, c.custom,
+             (SELECT m.channel FROM messages m WHERE m.conversation_id = v.id ORDER BY m.created_at DESC LIMIT 1) AS last_channel
+           FROM conversations v JOIN contacts c ON c.id = v.contact_id
+           WHERE ${where.join(' AND ')} ORDER BY v.last_message_at DESC LIMIT ?`,
+          ...params,
+          clampLimit(ctx.query.get('limit'), 100, 500),
+        ),
+        ['tags', 'custom'],
       );
       return ((app.services.conversationRows ?? []) as ((ctx: Ctx, rows: any[]) => any[])[]).reduce((r, f) => f(ctx, r), rows);
     });

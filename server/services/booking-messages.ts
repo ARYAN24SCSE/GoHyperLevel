@@ -5,7 +5,7 @@ import { render } from '../core/template.js';
 import { contactVars, getContact } from './contacts.js';
 import { sendToContact } from './messaging.js';
 import { DEFAULT_FOLLOWUP, DEFAULT_NOSHOW, DEFAULT_SMS_REMINDER, type AfterMessage, type Reminder } from './booking-rules.js';
-import { DEFAULT_SETTINGS, apptVars, type CalendarRow } from '../modules/calendars.js';
+import { apptVars, bookingTextForContact, type CalendarRow } from '../modules/calendars.js';
 
 /**
  * Sends what the calendars promise around an appointment: several reminders (e-mail and/or SMS), the follow-up after it
@@ -95,7 +95,8 @@ export async function sendReminders(app: App, at = new Date()): Promise<number> 
     for (const x of due) mark(app, a, x.id);
     const rem = fresh[0];
     if (!rem) continue;
-    await deliver(app, a, cal, rem, { subject: cal.settings.reminder_subject || DEFAULT_SETTINGS.reminder_subject, body: cal.settings.reminder_body || DEFAULT_SETTINGS.reminder_body, sms_body: cal.settings.reminder_sms_body || DEFAULT_SMS_REMINDER }, { source: 'Terminerinnerung', ignoreDnd: true });
+    const loadedContact = getContact(app, a.location_id, a.contact_id);
+    await deliver(app, a, cal, rem, { subject: bookingTextForContact(loadedContact, cal, 'reminder_subject'), body: bookingTextForContact(loadedContact, cal, 'reminder_body'), sms_body: cal.settings.reminder_sms_body || DEFAULT_SMS_REMINDER }, { source: 'Terminerinnerung', ignoreDnd: true });
     sent++;
   }
   return sent;

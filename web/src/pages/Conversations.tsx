@@ -41,7 +41,14 @@ export function Conversations({ initial }: { initial?: string }) {
   const [mbx, setMbx] = useState({ mailbox: '', folder: '' });
   const [xf, setXf] = useState<InboxFilterValue>({ tag: '', pipeline_id: '', stage_id: '', owner: '' });
   const [sel, setSel] = useState(initial ?? '');
+  const contactTarget = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('contact') ?? '' : '';
   const list = useLoad(() => api.get<any[]>(`/api/conversations?filter=${filter}&channel=${channel}&q=${encodeURIComponent(q)}${view !== 'all' ? `&view=${view}` : ''}${mbx.mailbox ? `&mailbox=${encodeURIComponent(mbx.mailbox)}&folder=${mbx.folder}` : ''}${inboxFilterQs(xf)}`), [filter, channel, q, mbx.mailbox, mbx.folder, view, inboxFilterQs(xf)]);
+  useEffect(() => {
+    if (!sel && contactTarget && list.data?.length) {
+      const hit = list.data.find((c) => c.contact_id === contactTarget);
+      if (hit) setSel(hit.id);
+    }
+  }, [contactTarget, list.data, sel]);
   const thread = useLoad(() => (sel ? api.get(`/api/conversations/${sel}/messages`) : Promise.resolve(null)), [sel]);
   const meta = useMetaComposer(thread.data?.contact, thread.data?.messages);
   const draft = pendingDraft(thread.data?.messages);

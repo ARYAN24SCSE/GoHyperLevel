@@ -311,3 +311,79 @@ describe('HVAC MCP tools via /mcp', () => {
     expect(escRes.parsed.event.status).toBe('dispatched');
   });
 });
+
+describe('HVAC walkthrough bugfixes (phone search, conversation language, EN/ES reminders)', () => {
+  it('finds contacts by formatted or partial phone digits', async () => {
+    t.api.setLocation(locA);
+    for (const q of ['555-0199', '(305) 555-0199', '3055550199']) {
+      const res = await t.api.get(`/api/contacts?q=${encodeURIComponent(q)}`);
+      expect(res.status).toBe(200);
+      expect(res.data.total).toBeGreaterThanOrEqual(1);
+      expect(res.data.contacts.some((c: any) => c.phone === '+13055550199')).toBe(true);
+    }
+  });
+
+  it('includes tags and custom language in GET /api/conversations', async () => {
+    t.api.setLocation(locA);
+    const created = await t.api.post('/api/contacts', {
+      first_name: 'Elena',
+      last_name: 'Morales',
+      email: 'elena@example.com',
+      phone: '+13055550188',
+      address: '100 Flagler St, Miami, FL 33131',
+      tags: ['lang:es'],
+      custom: { preferred_language: 'es', service_type: 'ac_repair' },
+    });
+    expect(created.status).toBe(200);
+    const esContactId = created.data.id;
+
+    await t.api.post('/api/messages', {
+      contact_id: esContactId,
+      channel: 'sms',
+      body: 'Hola, necesito ayuda con mi aire acondicionado.',
+    });
+
+    const convs = await t.api.get('/api/conversations');
+    expect(convs.status).toBe(200);
+    const thread = convs.data.find((c: any) => c.contact_id === esContactId);
+    expect(thread).toBeTruthy();
+    expect(thread.tags).toContain('lang:es');
+    expect(thread.custom?.preferred_language).toBe('es');
+  });
+
+  it('emits English or Spanish booking confirmations without German defaults for South Florida calendars', async () => {
+    t.api.setLocation(locA);
+    const contacts = await t.api.get('/api/contacts?q=555-0188');
+    const esContact = contacts.data.contacts.find((c: any) => c.phone === '+13055550188');
+    expect(esContact).toBeTruthy();
+
+    const cal = await t.api.post('/api/calendars', {
+      name: 'Free AC Install Estimate',
+      duration: 60,
+      interval: 60,
+    });
+    expect(cal.status).toBe(200);
+
+    const start = new Date(Date.now() + 24 * 3600_000).toISOString();
+    const end = new Date(Date.now() + 25 * 3600_000).toISOString();
+    const appt = await t.api.post('/api/appointments', {
+      calendar_id: cal.data.id,
+      contact_id: esContact.id,
+      start_at: start,
+      end_at: end,
+      force: true,
+    });
+    expect(appt.status).toBe(200);
+
+    const convs = await t.api.get('/api/conversations');
+    const thread = convs.data.find((c: any) => c.contact_id === esContact.id);
+    expect(thread).toBeTruthy();
+    const msgs = await t.api.get(`/api/conversations/${thread.id}/messages`);
+    expect(msgs.status).toBe(200);
+    const list: any[] = msgs.data.messages ?? [];
+    const lastConfirm = list.find((m: any) => typeof m.body === 'string' && m.body.includes('está confirmada'));
+    expect(lastConfirm).toBeTruthy();
+    expect(lastConfirm.subject).toContain('Cita confirmada');
+    expect(list.some((m: any) => typeof m.body === 'string' && m.body.includes('Hallo'))).toBe(false);
+  });
+});

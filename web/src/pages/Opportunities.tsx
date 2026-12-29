@@ -99,9 +99,11 @@ function PipelineEditor({ pipeline, onClose, onSaved }: { pipeline?: any; onClos
 
 function OppModal({ opp, pipeline, onClose, onSaved }: { opp?: any; pipeline: any; onClose: () => void; onSaved: () => void }) {
   const t = useT('deals');
+  const hvacSimple = useHvacSimple();
+  const defCur = hvacSimple ? 'USD' : 'EUR';
   // A deal with positions gets its amount from them: the field is locked and the old amount is never sent back.
   const [locked, setLocked] = useState(false);
-  const [o, setO] = useState<any>(opp ?? { stage_id: pipeline.stages[0].id, value: 0, currency: 'EUR', expected_close_date: '', contact: { first_name: '', email: '' } });
+  const [o, setO] = useState<any>(opp ?? { stage_id: pipeline.stages[0].id, value: 0, currency: defCur, expected_close_date: '', contact: { first_name: '', email: '' } });
   // Reason of a lost deal: one of the pipeline's list, or free text behind "Anderer Grund".
   const reasonList: string[] = pipeline.lost_reason_options ?? [];
   const [reasonPick, setReasonPick] = useState<string>(opp?.lost_reason ? (reasonList.includes(opp.lost_reason) ? opp.lost_reason : OTHER_REASON) : '');
@@ -117,48 +119,48 @@ function OppModal({ opp, pipeline, onClose, onSaved }: { opp?: any; pipeline: an
   }, [contactQ, opp]);
   const save = async () => {
     // Moving a deal to lost needs a reason (the server insists, too); an already lost deal keeps its reason.
-    if (opp && o.status === 'lost' && !lostReason && (opp.status !== 'lost' || opp.lost_reason)) return toastError(new Error(t('Bitte einen Verlustgrund wählen')));
-    const common = { expected_close_date: o.expected_close_date || null, currency: o.currency || 'EUR' };
+    if (!hvacSimple && opp && o.status === 'lost' && !lostReason && (opp.status !== 'lost' || opp.lost_reason)) return toastError(new Error(t('Bitte einen Verlustgrund wählen')));
+    const common = { expected_close_date: o.expected_close_date || null, currency: o.currency || defCur };
     const body = opp
       ? { name: o.name, ...(locked ? {} : { value: o.value }), stage_id: o.stage_id, status: o.status, ...common, ...(o.status === 'lost' && lostReason ? { lost_reason: lostReason } : {}) }
       : { pipeline_id: pipeline.id, stage_id: o.stage_id, value: Number(o.value) || 0, name: o.name, ...common, ...(o.contact_id ? { contact_id: o.contact_id } : { contact: o.contact }) };
-    const r = await act(() => (opp ? api.patch(`/api/opportunities/${opp.id}`, body) : api.post('/api/opportunities', body)), t('Gespeichert'));
+    const r = await act(() => (opp ? api.patch(`/api/opportunities/${opp.id}`, body) : api.post('/api/opportunities', body)), hvacSimple ? 'Job saved' : t('Gespeichert'));
     if (r) onSaved();
   };
   return (
     <Modal
-      title={opp ? opp.name : t('Neue Opportunity')}
+      title={opp ? opp.name : hvacSimple ? 'New Job' : t('Neue Opportunity')}
       onClose={onClose}
       className="drawer"
 
       footer={
         <>
           {opp && (
-            <button className="btn danger" onClick={async () => confirmAsk(t('Löschen?')) && (await act(() => api.del(`/api/opportunities/${opp.id}`))) && onSaved()}>
-              {t('Löschen')}
+            <button className="btn danger" onClick={async () => confirmAsk(hvacSimple ? 'Delete this job?' : t('Löschen?')) && (await act(() => api.del(`/api/opportunities/${opp.id}`))) && onSaved()}>
+              {hvacSimple ? 'Delete' : t('Löschen')}
             </button>
           )}
           <button className="btn" onClick={save}>
-            {t('Speichern')}
+            {hvacSimple ? 'Save' : t('Speichern')}
           </button>
         </>
       }
     >
       {!opp && (
-        <Field label={t('Kontakt')} tour="opp-contact" hint={o.contact_id ? <a href="#" onClick={(e) => (e.preventDefault(), setO({ ...o, contact_id: undefined, contactName: undefined }))}>{t('anderen wählen')}</a> : t('Bestehenden suchen oder unten neu anlegen')}>
+        <Field label={hvacSimple ? 'Customer' : t('Kontakt')} tour="opp-contact" hint={o.contact_id ? <a href="#" onClick={(e) => (e.preventDefault(), setO({ ...o, contact_id: undefined, contactName: undefined }))}>{hvacSimple ? 'change customer' : t('anderen wählen')}</a> : hvacSimple ? 'Search existing customer or enter name below' : t('Bestehenden suchen oder unten neu anlegen')}>
           {o.contact_id ? (
             <strong>{o.contactName}</strong>
           ) : (
             <>
-              <Input value={contactQ} onChange={setContactQ} placeholder={t('Kontakt suchen…')} aria-label={t('Kontakt suchen…')} />
+              <Input value={contactQ} onChange={setContactQ} placeholder={hvacSimple ? 'Search customers…' : t('Kontakt suchen…')} aria-label={t('Kontakt suchen…')} />
               {found.map((c) => (
                 <a key={c.id} href="#" onClick={(e) => (e.preventDefault(), setO({ ...o, contact_id: c.id, contactName: name(c) }))}>
-                  {name(c)} <span className="muted">{c.email}</span>
+                  {name(c)} <span className="muted">{c.phone || c.email}</span>
                 </a>
               ))}
               <div className="grid2" style={{ marginTop: 8 }}>
-                <Input value={o.contact.first_name} onChange={(v) => setO({ ...o, contact: { ...o.contact, first_name: v } })} placeholder={t('Vorname (neu)')} aria-label={t('Vorname (neu)')} />
-                <Input value={o.contact.email} onChange={(v) => setO({ ...o, contact: { ...o.contact, email: v } })} placeholder={t('E-Mail (neu)')} aria-label={t('E-Mail (neu)')} />
+                <Input value={o.contact.first_name} onChange={(v) => setO({ ...o, contact: { ...o.contact, first_name: v } })} placeholder={hvacSimple ? 'First Name (new)' : t('Vorname (neu)')} aria-label={t('Vorname (neu)')} />
+                <Input value={hvacSimple ? o.contact.phone ?? '' : o.contact.email} onChange={(v) => setO({ ...o, contact: { ...o.contact, ...(hvacSimple ? { phone: v } : { email: v }) } })} placeholder={hvacSimple ? 'Phone (new)' : t('E-Mail (neu)')} aria-label={t('E-Mail (neu)')} />
               </div>
             </>
           )}
@@ -166,25 +168,25 @@ function OppModal({ opp, pipeline, onClose, onSaved }: { opp?: any; pipeline: an
       )}
       {opp && (
         <p>
-          {t('Kontakt:')} <Link to={`contacts/${opp.contact_id}`}>{name(opp)}</Link>
+          {hvacSimple ? 'Customer:' : t('Kontakt:')} <Link to={`contacts/${opp.contact_id}`}>{name(opp)}</Link>
         </p>
       )}
-      <Field label={t('Name (optional)')} tour="opp-name">
+      <Field label={hvacSimple ? 'Job Title (optional)' : t('Name (optional)')} tour="opp-name">
         <Input value={o.name} onChange={(v) => setO({ ...o, name: v })} />
       </Field>
       {(() => {
         const value = (
-          <Field label={t('Wert')} tour="opp-value" hint={locked ? t('Ergibt sich aus den Positionen (Nettosumme)') : undefined}>
+          <Field label={hvacSimple ? 'Amount ($)' : t('Wert')} tour="opp-value" hint={locked ? t('Ergibt sich aus den Positionen (Nettosumme)') : undefined}>
             <Input type="number" value={o.value} onChange={(v) => setO({ ...o, value: v })} disabled={locked} />
           </Field>
         );
         const currency = (
           <Field label={t('Währung')} tour="opp-currency">
-            <Select value={o.currency || 'EUR'} onChange={(v) => setO({ ...o, currency: v })} options={[...new Set([...CURRENCIES, o.currency || 'EUR'])]} />
+            <Select value={o.currency || defCur} onChange={(v) => setO({ ...o, currency: v })} options={[...new Set([...CURRENCIES, o.currency || defCur])]} />
           </Field>
         );
         const stage = (
-          <Field label={t('Stufe')} tour="opp-stage">
+          <Field label={hvacSimple ? 'Stage' : t('Stufe')} tour="opp-stage">
             <Select value={o.stage_id} onChange={(v) => setO({ ...o, stage_id: v })} options={pipeline.stages.map((s: any) => [s.id, s.name])} />
           </Field>
         );
@@ -193,6 +195,14 @@ function OppModal({ opp, pipeline, onClose, onSaved }: { opp?: any; pipeline: an
             <Input type="date" value={o.expected_close_date ?? ''} onChange={(v) => setO({ ...o, expected_close_date: v })} />
           </Field>
         );
+        if (hvacSimple) {
+          return (
+            <div className="grid2">
+              {value}
+              {stage}
+            </div>
+          );
+        }
         // Einfach-Modus: value and stage; currency and expected close behind "Weitere Felder" (open when set).
         return simple ? (
           <div className="grid2">
@@ -217,25 +227,42 @@ function OppModal({ opp, pipeline, onClose, onSaved }: { opp?: any; pipeline: an
         );
       })()}
       {opp && (
-        <Field label={t('Status')}>
-          <Select value={o.status} onChange={(v) => setO({ ...o, status: v })} options={[['open', t('Offen')], ['won', t('Gewonnen')], ['lost', t('Verloren')], ['abandoned', t('Aufgegeben')]]} />
+        <Field label={hvacSimple ? 'Status' : t('Status')}>
+          <Select
+            value={o.status}
+            onChange={(v) => setO({ ...o, status: v })}
+            options={
+              hvacSimple
+                ? [
+                    ['open', 'Active'],
+                    ['won', 'Paid / Done'],
+                    ['lost', 'Lost'],
+                  ]
+                : [
+                    ['open', t('Offen')],
+                    ['won', t('Gewonnen')],
+                    ['lost', t('Verloren')],
+                    ['abandoned', t('Aufgegeben')],
+                  ]
+            }
+          />
         </Field>
       )}
-      {opp && o.status === 'lost' && (
+      {!hvacSimple && opp && o.status === 'lost' && (
         <Field label={t('Verlustgrund (Pflicht)')} tour="opp-lost-reason">
           <Select value={reasonPick} onChange={setReasonPick} placeholder={t('Grund wählen…')} options={[...reasonList, [OTHER_REASON, t('Anderer Grund…')] as [string, string]]} />
           {reasonPick === OTHER_REASON && <Input value={reasonText} onChange={setReasonText} maxLength={200} placeholder={t('Kurz beschreiben, warum der Deal verloren ging')} aria-label={t('Eigener Verlustgrund')} />}
         </Field>
       )}
-      {opp && <DealProperties oppId={opp.id} />}
-      {opp && (
+      {!hvacSimple && opp && <DealProperties oppId={opp.id} />}
+      {!hvacSimple && opp && (
         // Einfach-Modus: line items, quotes and call notes fold away – open by themselves when the deal has line items
         <MoreFields key={simple && locked ? 'lines' : 'none'} id="opp-sales" label={t('Positionen, Angebote & Notizen')} values={[locked]}>
           <DealSales deal={opp} onLock={setLocked} />
         </MoreFields>
       )}
-      {opp && <PluginPanels on="deal" entityId={opp.id} />}
-      {opp && <AssociationsPanel type="opportunity" id={opp.id} title={t('Firmen & Verknüpfungen')} compact />}
+      {!hvacSimple && opp && <PluginPanels on="deal" entityId={opp.id} />}
+      {!hvacSimple && opp && <AssociationsPanel type="opportunity" id={opp.id} title={t('Firmen & Verknüpfungen')} compact />}
     </Modal>
   );
 }
@@ -289,9 +316,13 @@ export function Opportunities() {
 
   const drop = async (stageId: string, oppId: string) => {
     const o = list.find((x) => x.id === oppId);
-    if (!o || o.stage_id === stageId) return;
-    opps.setData(list.map((x) => (x.id === oppId ? { ...x, stage_id: stageId } : x)));
-    await act(() => api.patch(`/api/opportunities/${oppId}`, { stage_id: stageId }));
+    if (!o) return;
+    const doneStageId = hvacSimple ? ownerPipeline.stages[3]?.id : undefined;
+    const nextStatus = hvacSimple ? (stageId === doneStageId ? 'won' : o.status === 'won' ? 'open' : o.status) : o.status;
+    if (o.stage_id === stageId && o.status === nextStatus) return;
+    const patch: Record<string, any> = { stage_id: stageId, ...(hvacSimple && nextStatus !== o.status ? { status: nextStatus } : {}) };
+    opps.setData(list.map((x) => (x.id === oppId ? { ...x, ...patch } : x)));
+    await act(() => api.patch(`/api/opportunities/${oppId}`, patch));
   };
 
   // Clean 4-step owner board mapping: New Call -> Scheduled -> Estimate Sent -> Paid / Done
