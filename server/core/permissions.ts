@@ -375,6 +375,7 @@ const ROUTES: [prefix: string, perm: Permission, readableByAll?: boolean][] = [
   // Wissensgedächtnis (Cognee): what is shared and the status are sub-account settings; asking and remembering (/api/cognee/info, recall,
   // remember, memories) are open to everybody and check the member's own areas themselves (modules/cognee.ts).
   ['/api/cognee/admin', 'settings'],
+  ['/api/hvac', 'contacts'],
 ];
 
 export function requiredPermission(method: string, path: string): Permission | undefined {

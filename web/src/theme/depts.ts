@@ -36,6 +36,7 @@ export const DEPT_OF_ROUTE: Record<string, DeptId> = {
   project: 'crm',
   conversations: 'inbox',
   calls: 'inbox',
+  hvac: 'inbox',
   calendars: 'calendar',
   contacts: 'crm',
   companies: 'crm',

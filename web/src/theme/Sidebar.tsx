@@ -13,6 +13,7 @@ import { BASE, act, navigate } from '../ui';
 import { useSizeClass } from '../ios/viewport';
 import { luminance } from './color';
 import { modeTokens } from './css';
+import { toggleHvacSimple, useHvacSimple } from '../utils/hvacSimpleMode';
 import { PRODUCT_ICON } from './brand-icon';
 import { DEPT_OF_ROUTE } from './depts';
 import { resolveDark, setShowAll, toggleSidebar, useLook } from './store';
@@ -41,6 +42,16 @@ const { NavDots, NavPeopleKey } = lazyPages(() => import('../presence/Presence')
 const { MorePanel } = lazyPages(() => import('../areas/MorePanel'), 'MorePanel');
 
 const WIDE = '(min-width: 600px)';
+const HVAC_ROUTES = new Set(['hvac', 'conversations', 'calendars', 'contacts', 'opportunities', 'invoices', 'settings']);
+const HVAC_LABELS: Record<string, string> = {
+  hvac: "Today's Dispatch",
+  conversations: 'Messages',
+  calendars: 'Schedule',
+  contacts: 'Customers',
+  opportunities: 'Jobs',
+  invoices: 'Invoices',
+  settings: 'Settings',
+};
 function useWide() {
   const [wide, setWide] = useState(() => (typeof matchMedia === 'function' ? matchMedia(WIDE).matches : true));
   useEffect(() => {
@@ -137,28 +148,38 @@ export function Sidebar({ session, cur, route, open, entries, childrenOf, preloa
   // No own logo: the HyperLevel icon, never an initial (theme/brand-icon.ts).
   const fallback = <img className="brand-mark" src={PRODUCT_ICON} alt="" />;
 
+  const hvacSimple = useHvacSimple();
+  const scopedEntries: NavEntry[] = hvacSimple
+    ? entries
+        .filter((n) => n[0] !== 'group' && (HVAC_ROUTES.has(n[0]) || n[0] === cur))
+        .map((n) => {
+          const [r, icon, label, perm] = n as NavItem;
+          return [r, icon, HVAC_LABELS[r] ?? label, perm];
+        })
+    : entries;
+
   // Menu: entries the person may use, minus the hidden ones (unless "show all"), headings only above a visible entry.
   const hidden = look.prefs.hidden;
   const isShown = (r: string) => look.showAll || !hidden.includes(r) || r === cur;
   // Einfach-Modus (goals chosen): only the core and pinned entries in the list – the rest under "Mehr", Einstellungen pinned at
   // the bottom (web/src/areas/adaptive.ts). The list only changes when the person pins or unpins; an open page from "Mehr" shows
   // in a fixed slot above the "Mehr" button (`here`) with a pin, so nothing in the list jumps.
-  const split = useNavSplit(entries.filter((n) => n[0] !== 'group' && isShown(n[0])).map((n) => n[0]), cur);
+  const split = useNavSplit(scopedEntries.filter((n) => n[0] !== 'group' && isShown(n[0])).map((n) => n[0]), cur);
   const [more, setMore] = useState(false);
   useEffect(() => setMore(false), [cur]);
-  const hereItem = split.here ? (entries.find((n) => n[0] === split.here) as NavItem | undefined) : undefined;
+  const hereItem = split.here ? (scopedEntries.find((n) => n[0] === split.here) as NavItem | undefined) : undefined;
   // Favoriten (☆ in Ctrl+K): pages the person pinned, at the top – only those they may still open
   const rootOf = (path: string) => path.split(/[/?]/)[0];
   const here = route.join('/');
   const favs = useFavs().filter((f) => {
     const r = rootOf(f.path);
-    return r === 'agency' ? session.user.role === 'admin' : entries.some((n) => n[0] === r);
+    return r === 'agency' ? session.user.role === 'admin' : scopedEntries.some((n) => n[0] === r);
   });
   const inMenu = (r: string) => !split.simple || (split.core.includes(r) && r !== 'settings');
-  const shown = entries.filter((n) => (n[0] === 'group' ? !split.simple : isShown(n[0]) && inMenu(n[0])));
+  const shown = scopedEntries.filter((n) => (n[0] === 'group' ? !split.simple : isShown(n[0]) && inMenu(n[0])));
   const items = shown.filter((n, i) => n[0] !== 'group' || (shown[i + 1] && shown[i + 1][0] !== 'group'));
   const moreCount = split.more.filter((r) => r !== 'settings').length;
-  const hiddenCount = entries.filter((n) => n[0] !== 'group' && hidden.includes(n[0]) && n[0] !== cur).length;
+  const hiddenCount = scopedEntries.filter((n) => n[0] !== 'group' && hidden.includes(n[0]) && n[0] !== cur).length;
   const deptOfGroup = (i: number) => {
     const next = items.slice(i + 1).find((n) => n[0] !== 'group');
     return next ? DEPT_OF_ROUTE[next[0]] : undefined;
@@ -197,7 +218,7 @@ export function Sidebar({ session, cur, route, open, entries, childrenOf, preloa
           <>
             {wideLogo ? <img className="brand-wide" src={wideLogo} alt={showName ? '' : b.name} /> : mark ? <img className="brand-mark" src={mark} alt="" /> : fallback}
             {showName && <span className="brand-name">{b.name}</span>}
-            <QuickMenuButton />
+            {!hvacSimple && <QuickMenuButton />}
           </>
         )}
         {wide && !medium && !look.locks.sidebar && (
@@ -206,10 +227,12 @@ export function Sidebar({ session, cur, route, open, entries, childrenOf, preloa
           </button>
         )}
       </div>
-      <Later>
-        <FocusEnter />
-      </Later>
-      <ProjectSwitcher />
+      {!hvacSimple && (
+        <Later>
+          <FocusEnter />
+        </Later>
+      )}
+      {!hvacSimple && <ProjectSwitcher />}
       <nav>
         {favs.length > 0 && (
           <div className="nav-favs" data-tour="nav-favs">
@@ -229,7 +252,7 @@ export function Sidebar({ session, cur, route, open, entries, childrenOf, preloa
             ))}
           </div>
         )}
-        {session.user.role === 'admin' && (
+        {!hvacSimple && session.user.role === 'admin' && (
           <>
             <span className="nav-item">
               <NavLink to="agency" className={cur === 'agency' ? 'on' : ''} tour="nav-agency" dept="agency" label={rail ? t('Agentur') : undefined} {...tipFor(t('Agentur'))}>
@@ -334,6 +357,17 @@ export function Sidebar({ session, cur, route, open, entries, childrenOf, preloa
           </button>
         </div>
       ) : null}
+      <div className="side-more">
+        <button
+          className="side-showall"
+          onClick={toggleHvacSimple}
+          aria-label={hvacSimple ? 'Show all CRM tools' : 'Switch to Simple HVAC view'}
+          {...tipFor(hvacSimple ? 'Show all CRM tools' : 'Simple HVAC view')}
+        >
+          <Icon name={hvacSimple ? 'grid' : 'phone'} size={16} />
+          {!rail && <span>{hvacSimple ? 'All CRM Tools' : 'Simple HVAC View'}</span>}
+        </button>
+      </div>
       <div className="foot" data-tour="account">
         {rail ? (
           <>

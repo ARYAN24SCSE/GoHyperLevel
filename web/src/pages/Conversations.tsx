@@ -18,12 +18,14 @@ import { MailBadges, MailMessageExtras, MailThreadPanel, MailboxBar } from './Ma
 import { publishSelection } from '../xr/selection';
 import { DRAFT_CHANNELS, DraftBubbleActions, pendingDraft } from './MsgDrafts';
 import { Slot } from '../slots';
+import { useHvacSimple } from '../utils/hvacSimpleMode';
 import { BulkBar, CollisionBanner, type FeedItem, NoteComposer, RowMeta, ShortcutHelp, ThreadBar, TimelineEntry, ViewRail, initialView, mergeFeed, rememberView, useInboxShortcuts, useTeamInbox } from './TeamInboxKit';
 
 const { TeamInboxModal } = lazyPages(() => import('./TeamInboxSettings'), 'TeamInboxModal');
 
 export function Conversations({ initial }: { initial?: string }) {
   const t = useT('inbox');
+  const hvacSimple = useHvacSimple();
   const session = useSession();
   const [view, setViewState] = useState(initialView);
   const setView = (v: string) => (setViewState(v), rememberView(v), setChecked(new Set()));
@@ -86,7 +88,12 @@ export function Conversations({ initial }: { initial?: string }) {
     return () => clearInterval(timer);
   }, [sel]);
 
-  const feedOf = (messages: any[]): FeedItem[] => (tx && inbox.state ? mergeFeed(messages, inbox.state.timeline) : messages.map((m) => ({ kind: 'message' as const, at: m.created_at as string, m })));
+  const feedOf = (messages: any[]): FeedItem[] =>
+    !hvacSimple && tx && inbox.state
+      ? mergeFeed(messages, inbox.state.timeline)
+      : messages.map((m) => ({ kind: 'message' as const, at: m.created_at as string, m }));
+  const langOfContact = (c: any): 'ES' | 'EN' =>
+    c?.custom?.preferred_language === 'es' || (Array.isArray(c?.tags) && c.tags.includes('lang:es')) ? 'ES' : 'EN';
   const renderMessage = (m: any) => (
     <div key={m.id} className={`bubble ${m.direction}${m.status === 'draft' ? ' draft' : ''}${isBotMessage(m) ? ' bot' : ''}${m.channel === 'call' ? ` call ${m.status}` : ''}`}>
       {isBotMessage(m) && (
@@ -138,8 +145,8 @@ export function Conversations({ initial }: { initial?: string }) {
 
   return (
     <>
-      <PageHead title={t('Konversationen')} sub={t('Alle Kanäle aller Kontakte an einem Ort')}>
-        {tx && (
+      <PageHead title={hvacSimple ? 'Customer Texts & Replies' : t('Konversationen')} sub={hvacSimple ? 'EN / ES messages and call updates' : t('Alle Kanäle aller Kontakte an einem Ort')}>
+        {!hvacSimple && tx && (
           <>
             <button className="tx-btn" data-tour="inbox-availability" onClick={() => setTeam('me')}>
               <Icon name="vacation" size={16} /> {t('Meine Verfügbarkeit')}
@@ -155,22 +162,28 @@ export function Conversations({ initial }: { initial?: string }) {
           </>
         )}
       </PageHead>
-      <div className={`inbox${tx ? ' tx' : ''}${sel ? ' has-sel' : ''}`} data-tour="inbox">
-        {tx && <ViewRail value={view} onChange={setView} counts={inbox.counts} meta={tx} />}
+      <div className={`inbox${!hvacSimple && tx ? ' tx' : ''}${sel ? ' has-sel' : ''}`} data-tour="inbox">
+        {!hvacSimple && tx && <ViewRail value={view} onChange={setView} counts={inbox.counts} meta={tx} />}
         <div className="list" data-tour="inbox-list">
           <div style={{ padding: 10, borderBottom: '1px solid var(--line)' }} data-tour="inbox-filters" ref={searchRef}>
-            <Input value={q} onChange={setQ} placeholder={t('Suchen…')} aria-label={t('Konversationen durchsuchen')} />
-            <Tabs tabs={[['all', t('Alle')], ['unread', t('Neu')], ['starred', '★'], ['drafts', t('Entwürfe')], ['spam', t('Spam')]]} value={filter} onChange={setFilter} />
-            <ChannelFilter value={channel} onChange={setChannel} />
-            <MailboxBar mailbox={mbx.mailbox} folder={mbx.folder} onChange={(mailbox, folder) => setMbx({ mailbox, folder })} />
-            <InboxFilters value={xf} onChange={setXf} q={q} onOpen={setSel} />
+            <Input value={q} onChange={setQ} placeholder={hvacSimple ? 'Search customers…' : t('Suchen…')} aria-label={t('Konversationen durchsuchen')} />
+            {hvacSimple ? (
+              <Tabs tabs={[['all', 'All'], ['unread', 'Unread']]} value={filter === 'unread' ? 'unread' : 'all'} onChange={setFilter} />
+            ) : (
+              <>
+                <Tabs tabs={[['all', t('Alle')], ['unread', t('Neu')], ['starred', '★'], ['drafts', t('Entwürfe')], ['spam', t('Spam')]]} value={filter} onChange={setFilter} />
+                <ChannelFilter value={channel} onChange={setChannel} />
+                <MailboxBar mailbox={mbx.mailbox} folder={mbx.folder} onChange={(mailbox, folder) => setMbx({ mailbox, folder })} />
+                <InboxFilters value={xf} onChange={setXf} q={q} onOpen={setSel} />
+              </>
+            )}
           </div>
           {list.loading && !list.data ? (
             <Spinner />
           ) : list.data?.length ? (
             list.data.map((c) => (
-              <div key={c.id} className={`item${c.id === sel ? ' on' : ''}${tx ? ' tx-item' : ''}`} aria-current={c.id === sel || undefined} {...pressable(() => setSel(c.id))}>
-                {tx && (
+              <div key={c.id} className={`item${c.id === sel ? ' on' : ''}${!hvacSimple && tx ? ' tx-item' : ''}`} aria-current={c.id === sel || undefined} {...pressable(() => setSel(c.id))}>
+                {!hvacSimple && tx && (
                   <label className="tx-check" onClick={(e) => e.stopPropagation()} title={t('Für Sammelaktionen markieren (X)')}>
                     <input type="checkbox" checked={checked.has(c.id)} onChange={() => toggle(c.id)} aria-label={t('{name} auswählen', { name: name(c) })} />
                   </label>
@@ -178,28 +191,29 @@ export function Conversations({ initial }: { initial?: string }) {
                 <div className="tx-item-body">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
                   <strong className="conv-name">
-                    {c.last_channel && <ChannelIcon channel={c.last_channel} />}
-                    {c.starred ? '★ ' : ''}
-                    {name(c)}
+                    {!hvacSimple && c.last_channel && <ChannelIcon channel={c.last_channel} />}
+                    {!hvacSimple && c.starred ? '★ ' : ''}
+                    {name(c)}{' '}
+                    {hvacSimple && <Badge tone={langOfContact(c) === 'ES' ? 'purple' : 'blue'}>{langOfContact(c)}</Badge>}
                   </strong>
                   <span className="muted small">{ago(c.last_message_at)}</span>
                 </div>
                 <div className="prev">
                   {c.unread > 0 && <Badge tone="blue">{c.unread}</Badge>} {c.last_message}
                 </div>
-                <MailBadges row={c} />
-                {tx && <RowMeta c={c} />}
+                {!hvacSimple && <MailBadges row={c} />}
+                {!hvacSimple && tx && <RowMeta c={c} />}
                 </div>
               </div>
             ))
           ) : (
-            <Empty learn>{t('Noch keine Konversationen.')}</Empty>
+            <Empty learn={!hvacSimple}>{hvacSimple ? 'No customer messages yet.' : t('Noch keine Konversationen.')}</Empty>
           )}
-          {tx && checked.size > 0 && <BulkBar ids={[...checked]} meta={tx} onClear={() => setChecked(new Set())} onDone={() => (setChecked(new Set()), inbox.refresh())} />}
+          {!hvacSimple && tx && checked.size > 0 && <BulkBar ids={[...checked]} meta={tx} onClear={() => setChecked(new Set())} onDone={() => (setChecked(new Set()), inbox.refresh())} />}
         </div>
         <div className="thread" data-tour="inbox-thread">
           {!sel || !thread.data ? (
-            <Empty>{t('Konversation wählen.')}</Empty>
+            <Empty>{hvacSimple ? 'Select a customer to read or reply.' : t('Konversation wählen.')}</Empty>
           ) : (
             <>
               <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)' }} className="row">
@@ -210,29 +224,38 @@ export function Conversations({ initial }: { initial?: string }) {
                 <div className="grow">
                   <Link to={`contacts/${thread.data.contact.id}`}>
                     <strong>{name(thread.data.contact)}</strong>
-                  </Link>
+                  </Link>{' '}
+                  {hvacSimple && <Badge tone={langOfContact(thread.data.contact) === 'ES' ? 'purple' : 'blue'}>{langOfContact(thread.data.contact)}</Badge>}
                   <div className="muted small">
-                    {thread.data.contact.email} {thread.data.contact.phone} {thread.data.contact.dnd ? <Badge tone="red">DND</Badge> : null}
+                    {thread.data.contact.phone || thread.data.contact.email} {!hvacSimple && thread.data.contact.dnd ? <Badge tone="red">DND</Badge> : null}
                   </div>
                 </div>
-                <CallButton contactId={thread.data.contact.id} phone={thread.data.contact.phone} onStarted={thread.reload} />
-                <TicketFromConversation key={sel} conversationId={sel} contact={thread.data.contact} />
-                <SpamButton key={`spam-${thread.data.contact.id}`} contactId={thread.data.contact.id} onChanged={() => (thread.reload(), list.reload())} />
-                <button
-                  className="btn small secondary"
-                  onClick={async () => {
-                    await api.patch(`/api/conversations/${sel}`, { starred: !thread.data.conversation.starred });
-                    thread.reload();
-                    list.reload();
-                  }}
-                >
-                  {thread.data.conversation.starred ? `★ ${t('Markiert')}` : `☆ ${t('Markieren')}`}
-                </button>
-                <button className="btn small secondary" onClick={async () => (await api.patch(`/api/conversations/${sel}`, { unread: true }), setSel(''), list.reload())}>
-                  {t('Ungelesen')}
-                </button>
+                {hvacSimple && thread.data.contact.phone ? (
+                  <a className="btn" style={{ minHeight: 44, display: 'inline-flex', alignItems: 'center' }} href={`tel:${thread.data.contact.phone}`}>
+                    Call Back
+                  </a>
+                ) : (
+                  <>
+                    <CallButton contactId={thread.data.contact.id} phone={thread.data.contact.phone} onStarted={thread.reload} />
+                    <TicketFromConversation key={sel} conversationId={sel} contact={thread.data.contact} />
+                    <SpamButton key={`spam-${thread.data.contact.id}`} contactId={thread.data.contact.id} onChanged={() => (thread.reload(), list.reload())} />
+                    <button
+                      className="btn small secondary"
+                      onClick={async () => {
+                        await api.patch(`/api/conversations/${sel}`, { starred: !thread.data.conversation.starred });
+                        thread.reload();
+                        list.reload();
+                      }}
+                    >
+                      {thread.data.conversation.starred ? `★ ${t('Markiert')}` : `☆ ${t('Markieren')}`}
+                    </button>
+                    <button className="btn small secondary" onClick={async () => (await api.patch(`/api/conversations/${sel}`, { unread: true }), setSel(''), list.reload())}>
+                      {t('Ungelesen')}
+                    </button>
+                  </>
+                )}
               </div>
-              {tx && inbox.state && <ThreadBar convId={sel} st={inbox.state} meta={tx} onChanged={inbox.refresh} snoozeKey={snoozeKey} />}
+              {!hvacSimple && tx && inbox.state && <ThreadBar convId={sel} st={inbox.state} meta={tx} onChanged={inbox.refresh} snoozeKey={snoozeKey} />}
               <div className="msgs" ref={box} tabIndex={0} role="log" aria-label={t('Nachrichtenverlauf')}>
                 {feedOf(thread.data.messages).map((item) =>
                   item.kind === 'team' ? (
@@ -242,11 +265,11 @@ export function Conversations({ initial }: { initial?: string }) {
                   ),
                 )}
               </div>
-              {tx && inbox.state && <NoteComposer convId={sel} people={tx.people} me={tx.me} focusKey={noteKey} onSaved={inbox.refresh} />}
-              <MailThreadPanel conversationId={sel} contact={thread.data.contact} messages={thread.data.messages} onChanged={() => (thread.reload(), list.reload())} />
-              {tx && <CollisionBanner viewers={inbox.viewers} />}
+              {!hvacSimple && tx && inbox.state && <NoteComposer convId={sel} people={tx.people} me={tx.me} focusKey={noteKey} onSaved={inbox.refresh} />}
+              {!hvacSimple && <MailThreadPanel conversationId={sel} contact={thread.data.contact} messages={thread.data.messages} onChanged={() => (thread.reload(), list.reload())} />}
+              {!hvacSimple && tx && <CollisionBanner viewers={inbox.viewers} />}
               {meta.ready && (
-                <div onInput={tx ? inbox.typing : undefined} className="tx-composer-wrap">
+                <div onInput={!hvacSimple && tx ? inbox.typing : undefined} className="tx-composer-wrap">
                 <Composer
                   key={thread.data.contact.id}
                   contact={thread.data.contact}
@@ -256,14 +279,14 @@ export function Conversations({ initial }: { initial?: string }) {
                   initial={meta.initial}
                   draft={draft}
                   onSent={() => (thread.reload(), list.reload())}
-                  addon={(a) => <AiComposerAddon contactId={thread.data.contact.id} conversationId={sel} {...a} />}
+                  addon={hvacSimple ? undefined : (a) => <AiComposerAddon contactId={thread.data.contact.id} conversationId={sel} {...a} />}
                 />
                 </div>
               )}
             </>
           )}
         </div>
-        {sel && thread.data && <AiPanel conversationId={sel} refreshKey={thread.data.messages.length} />}
+        {!hvacSimple && sel && thread.data && <AiPanel conversationId={sel} refreshKey={thread.data.messages.length} />}
       </div>
       {help && <ShortcutHelp onClose={() => setHelp(false)} />}
       {team && <TeamInboxModal tab={team === 'me' ? 'people' : 'assign'} onClose={() => (setTeam(''), inbox.refresh())} />}

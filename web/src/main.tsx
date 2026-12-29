@@ -16,6 +16,7 @@ const { Sales } = lazyPages(() => import('./pages/Sales'), 'Sales');
 const { Calendars } = lazyPages(() => import('./pages/Calendars'), 'Calendars');
 const { Conversations } = lazyPages(() => import('./pages/Conversations'), 'Conversations');
 const { Calls } = lazyPages(() => import('./pages/Calls'), 'Calls');
+const { HvacDispatch } = lazyPages(() => import('./pages/HvacDispatch'), 'HvacDispatch');
 const { Forms, FormEditor } = lazyPages(() => import('./pages/Forms'), 'Forms', 'FormEditor');
 const { Funnels, FunnelEditor } = lazyPages(() => import('./pages/Funnels'), 'Funnels', 'FunnelEditor');
 const { Courses, CourseEditor } = lazyPages(() => import('./pages/Courses'), 'Courses', 'CourseEditor');
@@ -90,6 +91,7 @@ const { IosLayer } = lazyPages(() => import('./ios/IosLayer'), 'IosLayer');
 import { MountFlag, RootBoundary, StartSpinner } from './boot';
 import { adminHome } from './onboarding/home';
 import { Sidebar } from './theme/Sidebar';
+import { isHvacSimple, useHvacSimple } from './utils/hvacSimpleMode';
 import { DEPT_OF_ROUTE } from './theme/depts';
 import { loadAppearance, loadPublicAppearance, useLook, useModules } from './theme/store';
 // Einfach-Modus: the welcome wizard for new logins (goals → data → first success, web/src/onboarding), a banner once for
@@ -143,6 +145,7 @@ const NAV: (['group', string] | NavItem)[] = [
   ['project', 'project', 'Projekt', 'dashboard'],
   ['conversations', 'conversations', 'Konversationen', 'conversations'],
   ['calls', 'phone', 'Anrufe', 'conversations'],
+  ['hvac', 'phone', 'HVAC Dispatch', 'contacts'],
   ['calendars', 'calendars', 'Kalender', 'calendars'],
   ['contacts', 'contacts', 'Kontakte', 'contacts'],
   ['companies', 'company', 'Firmen', 'contacts'],
@@ -281,7 +284,8 @@ function Page({ route, session }: { route: string[]; session: Session }) {
   const [p, id] = route;
   const visible = navFor(session).filter((n) => n[0] !== 'group');
   // The agency lands on the overview of all projects (an admin with one company of their own on its dashboard); everyone else in their project.
-  const page = p ?? (session.user.role === 'admin' ? adminHome(session.locations) : can(session, 'dashboard') ? 'dashboard' : visible[0]?.[0] ?? 'settings');
+  const hvacHome = isHvacSimple() && can(session, 'contacts') ? 'hvac' : undefined;
+  const page = p ?? (hvacHome ?? (session.user.role === 'admin' ? adminHome(session.locations) : can(session, 'dashboard') ? 'dashboard' : visible[0]?.[0] ?? 'settings'));
   const entry = NAV.find((n) => n[0] === page && n[0] !== 'group');
   if (entry && !can(session, entry[3]!)) return session.saas?.blocked?.includes(entry[3]!) ? <PlanLocked /> : <p>{t('Kein Zugriff auf diesen Bereich.')}</p>;
   switch (page) {
@@ -311,6 +315,8 @@ function Page({ route, session }: { route: string[]; session: Session }) {
       return <Sales tab={id} />;
     case 'calls':
       return <Calls tab={id} item={route[2]} />;
+    case 'hvac':
+      return <HvacDispatch />;
     case 'calendars':
       return <Calendars />;
     case 'conversations':
@@ -455,7 +461,8 @@ function Shell({ session, children }: { session: Session; children: ReactNode })
   const focus = useFocusMode(route);
   // A board that was made the start page opens right after signing in (only on the bare landing page).
   useEffect(() => void goHome(session, route), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const cur = route[0] ?? (session.user.role === 'admin' ? adminHome(session.locations) : navFor(session).find((n) => n[0] !== 'group')?.[0] ?? 'dashboard');
+  const hvacMode = useHvacSimple();
+  const cur = route[0] ?? (hvacMode && can(session, 'contacts') ? 'hvac' : session.user.role === 'admin' ? adminHome(session.locations) : navFor(session).find((n) => n[0] !== 'group')?.[0] ?? 'dashboard');
   // Once the page is up and the browser is idle: the most used pages, so the first click needs no download.
   useEffect(() => whenIdle(() => ['dashboard', 'contacts', 'conversations', 'opportunities', 'calendars', 'tasks'].filter((r) => r !== cur && navFor(session).some((n) => n[0] === r)).forEach(preloadRoute), { delay: 6000 }), []);
   const nav = translateNav(t, navFor(session));
@@ -475,20 +482,24 @@ function Shell({ session, children }: { session: Session; children: ReactNode })
           <button className="btn secondary small menu-btn" data-tour="menu" onClick={() => setOpen(!open)} aria-label={t('Menü')} aria-expanded={open} aria-controls="side-nav">
             <Menu size={18} />
           </button>
-          <Later>
-            <FocusEnter place="top" />
-          </Later>
+          {!hvacMode && (
+            <Later>
+              <FocusEnter place="top" />
+            </Later>
+          )}
           <Search />
-          <button className="btn secondary small jump-btn" data-tour="jump" onClick={() => window.dispatchEvent(new Event('pghl:palette'))} title={t('Projekt, Seite oder Claude-Sitzung (Strg+K)')}>
-            <SearchIcon size={14} /> {t('Springen')} <kbd>{t(modKey(navigator.platform ?? '', navigator.userAgent))} K</kbd>
-          </button>
+          {!hvacMode && (
+            <button className="btn secondary small jump-btn" data-tour="jump" onClick={() => window.dispatchEvent(new Event('pghl:palette'))} title={t('Projekt, Seite oder Claude-Sitzung (Strg+K)')}>
+              <SearchIcon size={14} /> {t('Springen')} <kbd>{t(modKey(navigator.platform ?? '', navigator.userAgent))} K</kbd>
+            </button>
+          )}
           <Deferred>
-            <PresenceBar nav={nav} />
-            {can(session, 'contacts') && <PmTopbar />}
-            <HistoryButton />
+            {!hvacMode && <PresenceBar nav={nav} />}
+            {!hvacMode && can(session, 'contacts') && <PmTopbar />}
+            {!hvacMode && <HistoryButton />}
             <AgentButton />
-            <FeedbackButton />
-            <HelpButton />
+            {!hvacMode && <FeedbackButton />}
+            {!hvacMode && <HelpButton />}
           </Deferred>
         </div>
         <div className="content" key={session.locationId}>

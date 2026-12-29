@@ -39,6 +39,7 @@ import { UmzugPointer } from './UmzugPointer';
 import { fmtDateTime, tr, useT } from '../i18n';
 import { LanguageField } from '../i18n/LanguageMenu';
 import { MoreFields, ProOnly, SimpleOnly } from '../areas/fields';
+import { setHvacSimple, useHvacSimple } from '../utils/hvacSimpleMode';
 import { SettingsTabs } from '../areas/SettingsTabs';
 import { SetupChecklist } from '../areas/SetupChecklist';
 import { FieldCleanup } from './FieldCleanup';
@@ -857,12 +858,170 @@ function Account() {
   );
 }
 
+function HvacSimpleSettings() {
+  const { loc, save } = useLocationSettings();
+  const session = useSession();
+  const [biz, setBiz] = useState<any>();
+  const hvac = useLoad(() => api.get<{ webhookUrl: string; secretSet: boolean; secretHint: string; secret?: string }>('/api/hvac/settings'), []);
+  const [newKey, setNewKey] = useState('');
+
+  useEffect(() => {
+    if (loc.data) setBiz(loc.data);
+  }, [loc.data]);
+
+  if (!biz) return <Spinner />;
+
+  const smsProvider = String(loc.data?.settings?.sms?.provider ?? 'log');
+  const emailProvider = String(loc.data?.settings?.email?.provider ?? 'log');
+
+  const copyLink = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(`${label} copied`);
+    } catch {
+      toast('Copy failed — select manually');
+    }
+  };
+
+  const generateKey = async () => {
+    const r = await act(() => api.put<any>('/api/hvac/settings', { generate: true }), 'Connection key updated');
+    if (r) {
+      hvac.setData(r);
+      if (r.secret) setNewKey(r.secret);
+    }
+  };
+
+  return (
+    <>
+      <PageHead title="Settings" sub="Everything you need for Rocket HVACR Inc." />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, maxWidth: 920 }}>
+        {/* 1. My Business */}
+        <div className="card" style={{ display: 'grid', gap: 8 }}>
+          <h2 style={{ marginTop: 0 }}>1. My Business</h2>
+          <Field label="Company Name">
+            <Input value={biz.name} onChange={(v) => setBiz({ ...biz, name: v })} />
+          </Field>
+          <Field label="Phone">
+            <Input value={biz.phone} onChange={(v) => setBiz({ ...biz, phone: v })} />
+          </Field>
+          <Field label="Notification Email">
+            <Input value={biz.email} onChange={(v) => setBiz({ ...biz, email: v })} />
+          </Field>
+          <Field label="Shop Address">
+            <Input value={biz.address} onChange={(v) => setBiz({ ...biz, address: v })} />
+          </Field>
+          <div className="small muted">
+            <strong>Service Territory:</strong> Miami-Dade, Broward &amp; Palm Beach Counties, FL
+          </div>
+          <button
+            className="btn"
+            style={{ minHeight: 44 }}
+            onClick={() =>
+              save({
+                name: biz.name,
+                phone: biz.phone,
+                email: biz.email,
+                address: biz.address,
+                timezone: biz.timezone,
+              }).then(session.reload)
+            }
+          >
+            Save Business Info
+          </button>
+        </div>
+
+        {/* 2. AI Receptionist (Harris) */}
+        <div className="card" style={{ display: 'grid', gap: 8, alignContent: 'start' }}>
+          <h2 style={{ marginTop: 0 }}>2. AI Receptionist (Harris)</h2>
+          <div>
+            <Badge tone={hvac.data?.secretSet ? 'green' : 'yellow'}>
+              {hvac.data?.secretSet ? 'Connected' : 'Setup Needed'}
+            </Badge>
+          </div>
+          {hvac.data && (
+            <>
+              <Field label="Harris Call Link (for Fish.ai)">
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Input value={hvac.data.webhookUrl} onChange={() => undefined} readOnly />
+                  <button className="btn secondary" onClick={() => copyLink(hvac.data!.webhookUrl, 'Call link')}>
+                    Copy
+                  </button>
+                </div>
+              </Field>
+              <div className="small muted">
+                Connection Key: {hvac.data.secretSet ? `Active (${hvac.data.secretHint})` : 'Not set yet'}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn" style={{ minHeight: 44 }} onClick={generateKey}>
+                  {hvac.data.secretSet ? 'Create New Key' : 'Create Connection Key'}
+                </button>
+                <button className="btn secondary" style={{ minHeight: 44 }} onClick={() => navigate('hvac')}>
+                  Open Call Sheet
+                </button>
+              </div>
+              {newKey && (
+                <div className="small" style={{ padding: 10, borderRadius: 8, background: 'var(--bg-muted, rgba(128,128,128,0.08))' }}>
+                  <div><strong>Copy this key now (shown once):</strong></div>
+                  <code style={{ wordBreak: 'break-all' }}>{newKey}</code>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* 3. Calls & Texts */}
+        <div className="card" style={{ display: 'grid', gap: 8, alignContent: 'start' }}>
+          <h2 style={{ marginTop: 0 }}>3. Calls &amp; Texts</h2>
+          <div className="small">
+            <strong>Text Messages (SMS):</strong>{' '}
+            <Badge tone={smsProvider !== 'log' ? 'green' : 'yellow'}>
+              {smsProvider !== 'log' ? `Active (${smsProvider})` : 'Test Mode (Not Sending)'}
+            </Badge>
+          </div>
+          <div className="small">
+            <strong>Email Alerts:</strong>{' '}
+            <Badge tone={emailProvider !== 'log' ? 'green' : 'yellow'}>
+              {emailProvider !== 'log' ? `Active (${emailProvider})` : 'Test Mode (Not Sending)'}
+            </Badge>
+          </div>
+          <p className="muted small" style={{ margin: 0 }}>
+            Need to update your Twilio phone number or email login? Switch to All CRM Tools to edit provider keys.
+          </p>
+          <button
+            className="btn secondary"
+            style={{ minHeight: 44 }}
+            onClick={() => {
+              setHvacSimple(false);
+              navigate('settings/messaging');
+            }}
+          >
+            Edit Call &amp; Text Providers
+          </button>
+        </div>
+
+        {/* 4. More Tools */}
+        <div className="card" style={{ display: 'grid', gap: 8, alignContent: 'start' }}>
+          <h2 style={{ marginTop: 0 }}>4. More Tools</h2>
+          <p className="muted small" style={{ margin: 0 }}>
+            Temporarily reveal the full CRM menu (automations, workflows, forms, team permissions, and advanced settings).
+          </p>
+          <button className="btn secondary" style={{ minHeight: 44 }} onClick={() => setHvacSimple(false)}>
+            Switch to All CRM Tools
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
 export function Settings({ tab: rawTab = 'company' }: { tab?: string }) {
   const t = useT('settings');
+  const hvacSimple = useHvacSimple();
   const session = useSession();
   const admin = session.user.role === 'admin';
   // Hosted cloud mode: "Abo & Rechnung" becomes the cloud account (plan, team, data, deletion); settings/cloud is its address.
   const cloud = !!useAppInfo()?.cloud?.enabled;
+  if (hvacSimple) return <HvacSimpleSettings />;
   const tab = cloud && rawTab === 'cloud' ? 'subscription' : rawTab;
   const tabs: [string, string][] = [
     ['company', t('Firma')],

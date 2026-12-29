@@ -10,6 +10,7 @@ import { AfterEditor, LimitsEditor, OverridesEditor, RemindersEditor } from './B
 import { fmtDate, fmtDateTime, fmtTime, useT } from '../i18n';
 import { MoreFields, useSimple } from '../areas/fields';
 import { CALENDAR_TABS_ESSENTIAL, isAutoSlug, simpleTabs } from '../areas/easy-core';
+import { useHvacSimple } from '../utils/hvacSimpleMode';
 import '../areas/easy-core.css';
 
 const { TeamEditor, RoutingForms } = lazyPages(() => import('./TeamCalendarEditor'), 'TeamEditor', 'RoutingForms');
@@ -45,6 +46,7 @@ function CalendarEditor({ cal: initialCal, type, onClose, onSaved }: { cal?: any
   const teamSave = useRef<(() => Promise<boolean>) | null>(null);
   const [c, setC] = useState<any>(cal ?? { name: '', duration: 30, interval: 30, buffer: 0, min_notice: 4, max_days: 60, color: '#2563eb', availability: { mon: [['09:00', '17:00']], tue: [['09:00', '17:00']], wed: [['09:00', '17:00']], thu: [['09:00', '17:00']], fri: [['09:00', '15:00']] }, settings: {} });
   const [tab, setTab] = useState('basic');
+  const hvacSimple = useHvacSimple();
   const simple = useSimple();
   const [allTabs, setAllTabs] = useState(false);
   const pipelines = useLoad(() => api.get<any[]>('/api/pipelines'), []);
@@ -96,15 +98,20 @@ function CalendarEditor({ cal: initialCal, type, onClose, onSaved }: { cal?: any
           ...(type?.video && type.video !== 'none' ? ['video'] : []),
         ];
         const { tabs, hidden } = simpleTabs(
-          [
-            ['basic', t('Allgemein')],
-            ['hours', t('Verfügbarkeit')],
-            ['notify', t('Bestätigung & Erinnerung')],
-            ['after', t('Nachfassen')],
-            ['crm', t('CRM')],
-            ...(cal ? ([...TEAM_TABS.map(([k, l]) => [k, t(l)]), ['sync', t('Google/Outlook-Sync')]] as [string, string][]) : []),
-          ],
-          { simple, essential: CALENDAR_TABS_ESSENTIAL, current: tab, filled, expanded: allTabs },
+          hvacSimple
+            ? [
+                ['basic', 'General'],
+                ['hours', 'Availability'],
+              ]
+            : [
+                ['basic', t('Allgemein')],
+                ['hours', t('Verfügbarkeit')],
+                ['notify', t('Bestätigung & Erinnerung')],
+                ['after', t('Nachfassen')],
+                ['crm', t('CRM')],
+                ...(cal ? ([...TEAM_TABS.map(([k, l]) => [k, t(l)]), ['sync', t('Google/Outlook-Sync')]] as [string, string][]) : []),
+              ],
+          { simple: hvacSimple ? false : simple, essential: CALENDAR_TABS_ESSENTIAL, current: tab, filled, expanded: allTabs },
         );
         return (
           <>
@@ -422,6 +429,7 @@ function TypeLine({ t: type }: { t?: any }) {
 
 export function Calendars() {
   const t = useT('calendar');
+  const hvacSimple = useHvacSimple();
   const [tab, setTab] = useState('view');
   const [range, setRange] = useState('upcoming');
   const [modal, setModal] = useState<any>(null);
@@ -444,26 +452,96 @@ export function Calendars() {
     groups.set(k, [...(groups.get(k) ?? []), a]);
   }
 
+  const hvacBookingLabel = (c: any) => {
+    const n = String(c?.name ?? '').toLowerCase();
+    return /install|estimate|new ac|replacement/i.test(n) ? 'Free AC Install Estimate' : 'Paid Service Call';
+  };
+
+  const quickCreateHvacCalendar = async (kind: 'estimate' | 'service') => {
+    const body =
+      kind === 'estimate'
+        ? {
+            name: 'Free AC Install Estimate',
+            duration: 60,
+            interval: 60,
+            buffer: 15,
+            min_notice: 4,
+            max_days: 30,
+            color: '#16a34a',
+            availability: { mon: [['08:00', '18:00']], tue: [['08:00', '18:00']], wed: [['08:00', '18:00']], thu: [['08:00', '18:00']], fri: [['08:00', '18:00']], sat: [['09:00', '14:00']] },
+            settings: {},
+          }
+        : {
+            name: 'Paid Service Call',
+            duration: 60,
+            interval: 60,
+            buffer: 15,
+            min_notice: 1,
+            max_days: 14,
+            color: '#2563eb',
+            availability: { mon: [['08:00', '18:00']], tue: [['08:00', '18:00']], wed: [['08:00', '18:00']], thu: [['08:00', '18:00']], fri: [['08:00', '18:00']], sat: [['09:00', '14:00']] },
+            settings: {},
+          };
+    const r = await act(() => api.post('/api/calendars', body), `${body.name} added`);
+    if (r) cals.reload();
+  };
+
+  const activeTab = hvacSimple && !['view', 'appointments', 'calendars'].includes(tab) ? 'view' : tab;
+
   return (
     <>
-      <PageHead title={t('Kalender')}>
-        {tab === 'appointments' && cals.data?.length ? (
-          <button className="btn secondary" data-tour="calendars-book" onClick={() => setModal({ kind: 'book' })}>
-            + {t('Termin eintragen')}
-          </button>
-        ) : null}
-        <button className="btn" data-tour="calendars-new" onClick={() => setModal({ kind: 'cal' })}>
-          + {t('Kalender')}
-        </button>
+      <PageHead title={hvacSimple ? 'Tech Calendar' : t('Kalender')} sub={hvacSimple ? 'Today & this week — Free AC Install Estimates and Paid Service Calls' : undefined}>
+        {hvacSimple ? (
+          cals.data?.length ? (
+            <button className="btn" style={{ minHeight: 44 }} onClick={() => setModal({ kind: 'book' })}>
+              + Book Tech Visit
+            </button>
+          ) : (
+            <button className="btn" style={{ minHeight: 44 }} onClick={() => setModal({ kind: 'cal' })}>
+              + New Booking Type
+            </button>
+          )
+        ) : (
+          <>
+            {tab === 'appointments' && cals.data?.length ? (
+              <button className="btn secondary" data-tour="calendars-book" onClick={() => setModal({ kind: 'book' })}>
+                + {t('Termin eintragen')}
+              </button>
+            ) : null}
+            <button className="btn" data-tour="calendars-new" onClick={() => setModal({ kind: 'cal' })}>
+              + {t('Kalender')}
+            </button>
+          </>
+        )}
       </PageHead>
-      <Tabs tabs={[['view', t('Kalenderansicht')], ['appointments', t('Termine')], ['calendars', t('Kalender ({n})', { n: cals.data?.length ?? 0 })], ['routing', t('Routing-Formulare')], ['menus', t('Leistungsmenüs')], ['events', t('Events & Tickets')], ['rentals', t('Vermietung')]]} value={tab} onChange={setTab} />
-      {tab === 'view' && <CalendarView calendars={cals.data ?? []} />}
+      <Tabs
+        tabs={
+          hvacSimple
+            ? [
+                ['view', 'Today / This Week'],
+                ['appointments', 'Upcoming List'],
+                ['calendars', 'Booking Types'],
+              ]
+            : [
+                ['view', t('Kalenderansicht')],
+                ['appointments', t('Termine')],
+                ['calendars', t('Kalender ({n})', { n: cals.data?.length ?? 0 })],
+                ['routing', t('Routing-Formulare')],
+                ['menus', t('Leistungsmenüs')],
+                ['events', t('Events & Tickets')],
+                ['rentals', t('Vermietung')],
+              ]
+        }
+        value={activeTab}
+        onChange={setTab}
+      />
+      {activeTab === 'view' && <CalendarView calendars={cals.data ?? []} />}
       {/* Rental items (settings.rental) are booked by date range, never as time slots – not offered as services or routing targets. */}
-      {tab === 'routing' && <RoutingForms calendars={(cals.data ?? []).filter((c) => !c.settings?.rental)} />}
-      {tab === 'menus' && <ServiceMenus calendars={(cals.data ?? []).filter((c) => !c.settings?.rental)} />}
-      {tab === 'events' && <TicketEvents />}
-      {tab === 'rentals' && <Rentals />}
-      {tab === 'appointments' && (
+      {!hvacSimple && activeTab === 'routing' && <RoutingForms calendars={(cals.data ?? []).filter((c) => !c.settings?.rental)} />}
+      {!hvacSimple && activeTab === 'menus' && <ServiceMenus calendars={(cals.data ?? []).filter((c) => !c.settings?.rental)} />}
+      {!hvacSimple && activeTab === 'events' && <TicketEvents />}
+      {!hvacSimple && activeTab === 'rentals' && <Rentals />}
+      {activeTab === 'appointments' && (
         <>
           <Tabs tabs={[['upcoming', t('Anstehend')], ['past', t('Vergangen (90 T.)')]]} value={range} onChange={setRange} />
           {appts.loading && !appts.data ? (
@@ -524,8 +602,49 @@ export function Calendars() {
           )}
         </>
       )}
-      {tab === 'calendars' &&
-        (cals.data?.length ? (
+      {activeTab === 'calendars' &&
+        (hvacSimple ? (
+          <div style={{ display: 'grid', gap: 12 }}>
+            {(cals.data ?? []).slice(0, 2).map((c) => (
+              <div key={c.id} className="card" data-tour="calendar-card">
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h2 style={{ margin: 0 }}>
+                      <span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: 3, background: c.color, marginRight: 8 }} />
+                      {c.name}
+                    </h2>
+                    <div className="muted small">
+                      {hvacBookingLabel(c)} &middot; {c.duration} min
+                    </div>
+                  </div>
+                  <div className="actions">
+                    <a className="btn small secondary" href={c.url} target="_blank" rel="noreferrer">
+                      Booking Link ↗
+                    </a>
+                    <button className="btn small secondary" onClick={() => setModal({ kind: 'cal', cal: c })}>
+                      Edit Hours
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+            {(cals.data?.length ?? 0) < 2 && (
+              <div className="card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="muted small">Quick-add Rocket HVACR booking types:</span>
+                {!(cals.data ?? []).some((c) => hvacBookingLabel(c) === 'Free AC Install Estimate') && (
+                  <button className="btn secondary" onClick={() => quickCreateHvacCalendar('estimate')}>
+                    + Add Free AC Install Estimate
+                  </button>
+                )}
+                {!(cals.data ?? []).some((c) => hvacBookingLabel(c) === 'Paid Service Call') && (
+                  <button className="btn secondary" onClick={() => quickCreateHvacCalendar('service')}>
+                    + Add Paid Service Call
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        ) : cals.data?.length ? (
           cals.data.map((c) => (
             <div key={c.id} className="card" data-tour="calendar-card">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, channelIcon } from '../icons';
-import { api, d, dt, euro, msgStatus, name } from '../api';
+import { api, ago, d, dt, euro, msgStatus, name } from '../api';
+import { formatHvacTag, formatRelativeTime, useHvacSimple } from '../utils/hvacSimpleMode';
 import { ElsewhereHint } from './AgencyLists';
 import { AiComposerAddon } from './AiAssistant';
 import { MessageMedia, useMetaComposer, type ExtraChannel } from './MetaInbox';
@@ -196,6 +197,8 @@ function BulkBar({ ids, onDone, workflows }: { ids: string[]; onDone: () => void
 
 export function Contacts() {
   const t = useT('contacts');
+  const hvacSimple = useHvacSimple();
+  const [moreMenu, setMoreMenu] = useState(false);
   // The contact that is open next to the list (iPad): its row is marked.
   const route = useRoute();
   const openId = route[0] === 'contacts' ? route[1] : undefined;
@@ -262,44 +265,112 @@ export function Contacts() {
   // Filters beyond search and tag: one "Weitere Filter" in Einfach-Modus – open when one is set, its count shown when folded.
   const extraFilters = [attrQs(attr), companyQs(company), scoreQs(score), health, followUp === 'hide' ? '' : followUp].filter(Boolean).length;
 
+  const langOf = (c: any): 'ES' | 'EN' =>
+    c?.custom?.preferred_language === 'es' || (Array.isArray(c?.tags) && c.tags.includes('lang:es')) ? 'ES' : 'EN';
+  const areaOfContact = (c: any) => {
+    const bits = [c.city, c.postal_code].filter(Boolean);
+    if (bits.length) return bits.join(', ');
+    return c.address || '—';
+  };
+
   return (
     <>
-      <PageHead title={t('Kontakte')} sub={data ? t.plural(data.total, { one: '{n} Kontakt', other: '{n} Kontakte' }) : undefined}>
-        <button className="btn secondary" data-tour="contacts-import" onClick={() => setModal('import')}>
-          {t('Import')}
-        </button>
-        <a className="btn secondary" data-tour="contacts-export" href={`/api/contacts/export.csv?${qs}&locationId=${encodeURIComponent(localStorage.getItem('pghl.location') ?? '')}`}>
-          {t('Export')}
-        </a>
-        <button className="btn" data-tour="contacts-new" onClick={() => setModal('new')}>
-          + {t('Kontakt')}
-        </button>
+      <PageHead title={hvacSimple ? 'Address Book' : t('Kontakte')} sub={data ? (hvacSimple ? `${data.total} customers` : t.plural(data.total, { one: '{n} Kontakt', other: '{n} Kontakte' })) : undefined}>
+        {hvacSimple ? (
+          <>
+            <button className="btn secondary" onClick={() => setMoreMenu((v) => !v)}>
+              More
+            </button>
+            <button className="btn" style={{ minHeight: 44 }} data-tour="contacts-new" onClick={() => setModal('new')}>
+              + Customer
+            </button>
+          </>
+        ) : (
+          <>
+            <button className="btn secondary" data-tour="contacts-import" onClick={() => setModal('import')}>
+              {t('Import')}
+            </button>
+            <a className="btn secondary" data-tour="contacts-export" href={`/api/contacts/export.csv?${qs}&locationId=${encodeURIComponent(localStorage.getItem('pghl.location') ?? '')}`}>
+              {t('Export')}
+            </a>
+            <button className="btn" data-tour="contacts-new" onClick={() => setModal('new')}>
+              + {t('Kontakt')}
+            </button>
+          </>
+        )}
       </PageHead>
-      <SmartListBar active={active} base={{ filter: { q: '', tags: [] }, columns: columns.visible, sort: '', sort_dir: '' }} current={view} onApply={apply} />
+      {hvacSimple && moreMenu && (
+        <div className="card row" style={{ marginBottom: 12, gap: 8, alignItems: 'center' }}>
+          <button className="btn small secondary" onClick={() => (setMoreMenu(false), setModal('import'))}>
+            Import CSV
+          </button>
+          <a className="btn small secondary" href={`/api/contacts/export.csv?${qs}&locationId=${encodeURIComponent(localStorage.getItem('pghl.location') ?? '')}`}>
+            Export CSV
+          </a>
+        </div>
+      )}
+      {!hvacSimple && <SmartListBar active={active} base={{ filter: { q: '', tags: [] }, columns: columns.visible, sort: '', sort_dir: '' }} current={view} onApply={apply} />}
       <div className="row" style={{ marginBottom: 12 }}>
         <div className="grow" data-tour="contacts-search">
-          <Input value={q} onChange={(v) => (setQ(v), setPage(0))} placeholder={t('Name, E-Mail, Telefon, Firma…')} aria-label={t('Kontakte durchsuchen')} />
+          <Input value={q} onChange={(v) => (setQ(v), setPage(0))} placeholder={hvacSimple ? 'Search by name, phone, or address…' : t('Name, E-Mail, Telefon, Firma…')} aria-label={t('Kontakte durchsuchen')} />
         </div>
-        <div style={{ width: 200 }} data-tour="contacts-tags">
-          <Select value={tag} onChange={(v) => (setTag(v), setPage(0))} placeholder={t('Alle Tags')} aria={t('Nach Tag filtern')} options={tags} />
-        </div>
-        <span className="filter-fold">
-          <MoreFields id="contacts-filters" label={t('Weitere Filter')} values={[extraFilters || '']} count={extraFilters}>
-            <AttributionFilter value={attr} onChange={(v) => (setAttr(v), setPage(0))} />
-            <CompanyFilter value={company} onChange={(v) => (setCompany(v), setPage(0))} />
-            <LeadScoreFilter value={score} onChange={(v) => (setScore(v), setPage(0))} />
-            <FollowUpFilter value={followUp} onChange={(v) => (setFollowUp(v), setPage(0))} />
-            <HealthFilter value={health} onChange={(v) => (setHealth(v), setPage(0))} />
-          </MoreFields>
-        </span>
-        {cols || !columns.picker ? <ColumnsButton fields={fields} value={visible} onChange={setCols} /> : columns.picker}
+        {!hvacSimple && (
+          <>
+            <div style={{ width: 200 }} data-tour="contacts-tags">
+              <Select value={tag} onChange={(v) => (setTag(v), setPage(0))} placeholder={t('Alle Tags')} aria={t('Nach Tag filtern')} options={tags} />
+            </div>
+            <span className="filter-fold">
+              <MoreFields id="contacts-filters" label={t('Weitere Filter')} values={[extraFilters || '']} count={extraFilters}>
+                <AttributionFilter value={attr} onChange={(v) => (setAttr(v), setPage(0))} />
+                <CompanyFilter value={company} onChange={(v) => (setCompany(v), setPage(0))} />
+                <LeadScoreFilter value={score} onChange={(v) => (setScore(v), setPage(0))} />
+                <FollowUpFilter value={followUp} onChange={(v) => (setFollowUp(v), setPage(0))} />
+                <HealthFilter value={health} onChange={(v) => (setHealth(v), setPage(0))} />
+              </MoreFields>
+            </span>
+            {cols || !columns.picker ? <ColumnsButton fields={fields} value={visible} onChange={setCols} /> : columns.picker}
+          </>
+        )}
       </div>
-      {sel.length > 0 && <BulkBar ids={sel} workflows={workflows.data ?? []} onDone={() => (setSel([]), reload())} />}
+      {!hvacSimple && sel.length > 0 && <BulkBar ids={sel} workflows={workflows.data ?? []} onDone={() => (setSel([]), reload())} />}
       {loading && !data ? (
         <Spinner />
       ) : all.length ? (
         <div className="table-wrap" data-tour="contacts-table">
-          <table className="t">
+          {hvacSimple ? (
+            <table className="t">
+              <thead>
+                <tr>
+                  <th>Name &amp; Phone</th>
+                  <th>City / County</th>
+                  <th>Language</th>
+                  <th>Last Call</th>
+                </tr>
+              </thead>
+              <tbody>
+                {all.map((c: any) => (
+                  <tr key={c.id} className={`click${c.id === openId ? ' on' : ''}`} aria-selected={c.id === openId || undefined} {...pressable(() => navigate(`contacts/${c.id}`))}>
+                    <td>
+                      <strong>{name(c)}</strong>
+                      {c.phone && (
+                        <div className="small">
+                          <a href={`tel:${c.phone}`} onClick={(e) => e.stopPropagation()}>
+                            {c.phone}
+                          </a>
+                        </div>
+                      )}
+                    </td>
+                    <td className="muted">{areaOfContact(c)}</td>
+                    <td>
+                      <Badge tone={langOf(c) === 'ES' ? 'purple' : 'blue'}>{langOf(c)}</Badge>
+                    </td>
+                    <td className="muted">{formatRelativeTime(c.last_activity_at || c.created_at) || ago(c.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <table className="t">
             <thead>
               <tr>
                 <th style={{ width: 30 }}>
@@ -350,11 +421,12 @@ export function Contacts() {
               ))}
             </tbody>
           </table>
+          )}
         </div>
       ) : (
         <>
-          <Empty learn action={<button className="btn" onClick={() => setModal('new')}>{t('Ersten Kontakt anlegen')}</button>}>{t('Keine Kontakte gefunden.')}</Empty>
-          <ElsewhereHint kind="contacts" />
+          <Empty learn={!hvacSimple} action={<button className="btn" style={{ minHeight: 44 }} onClick={() => setModal('new')}>{hvacSimple ? '+ Add First Customer' : t('Ersten Kontakt anlegen')}</button>}>{hvacSimple ? 'No customers yet.' : t('Keine Kontakte gefunden.')}</Empty>
+          {!hvacSimple && <ElsewhereHint kind="contacts" />}
         </>
       )}
       {data && data.total > 50 && (
@@ -485,6 +557,7 @@ function PrivacyErase({ contact, onClose }: { contact: any; onClose: () => void 
 
 export function ContactDetail({ id }: { id: string }) {
   const t = useT('contacts');
+  const hvacSimple = useHvacSimple();
   const { data: c, reload, setData } = useLoad(() => api.get(`/api/contacts/${id}`), [id]);
   const fields = useLoad(() => api.get<any[]>('/api/custom-fields'), []);
   const msgs = useLoad(() => api.get<any[]>(`/api/contacts/${id}/messages`), [id]);
@@ -602,8 +675,25 @@ export function ContactDetail({ id }: { id: string }) {
             </>
           )}
           <hr />
-          <Field label={t('Tags')} tour="contact-tags">
-            <ContactTagInput value={c.tags} onChange={(v) => save({ tags: v })} suggestions={tags} />
+          <Field label={hvacSimple ? 'Labels' : t('Tags')} tour="contact-tags">
+            {hvacSimple ? (
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {(c.tags ?? []).map((tg: string) => formatHvacTag(tg)).filter(Boolean).length ? (
+                  (c.tags ?? [])
+                    .map((tg: string) => formatHvacTag(tg))
+                    .filter((label: string | null): label is string => !!label)
+                    .map((label: string) => (
+                      <Badge key={label} tone={label === 'Emergency' ? 'red' : label === 'Free Estimate' ? 'green' : 'blue'}>
+                        {label}
+                      </Badge>
+                    ))
+                ) : (
+                  <span className="muted small">No labels yet</span>
+                )}
+              </div>
+            ) : (
+              <ContactTagInput value={c.tags} onChange={(v) => save({ tags: v })} suggestions={tags} />
+            )}
           </Field>
           <Check checked={!!c.dnd} onChange={(v) => save({ dnd: v })} label={t('Nicht stören (keine Kampagnen/Workflows)')} />
           <hr />

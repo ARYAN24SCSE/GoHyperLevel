@@ -14,6 +14,7 @@ import { DealList } from './DealList';
 import { Icon } from '../icons';
 import { sums } from './deal-kit';
 import { MoreFields, useSimple } from '../areas/fields';
+import { useHvacSimple } from '../utils/hvacSimpleMode';
 import '../areas/easy-core.css';
 import { SmartTagsButton } from './DealSmartTags';
 import { DealForecastPanel } from './DealForecast';
@@ -259,6 +260,7 @@ function lastPipeline() {
 
 export function Opportunities() {
   const t = useT('deals');
+  const hvacSimple = useHvacSimple();
   const pipelines = useLoad(() => api.get<any[]>('/api/pipelines'), []);
   const [pid, setPidState] = useState(new URLSearchParams(location.search).get('pipeline') ?? lastPipeline());
   const setPid = (v: string) => {
@@ -292,50 +294,102 @@ export function Opportunities() {
     await act(() => api.patch(`/api/opportunities/${oppId}`, { stage_id: stageId }));
   };
 
+  // Clean 4-step owner board mapping: New Call -> Scheduled -> Estimate Sent -> Paid / Done
+  const OWNER_STEPS = [
+    { key: 'new', title: 'New Call', color: '#2563eb' },
+    { key: 'scheduled', title: 'Scheduled', color: '#d97706' },
+    { key: 'estimate', title: 'Estimate Sent', color: '#7c3aed' },
+    { key: 'done', title: 'Paid / Done', color: '#16a34a' },
+  ] as const;
+
+  const stageList: any[] = pipeline.stages ?? [];
+  const bucketStageId = (idx: number) => stageList[Math.min(idx, Math.max(0, stageList.length - 1))]?.id;
+  const stageBucketOf = (opp: any): number => {
+    if (opp.status === 'won') return 3;
+    const idx = stageList.findIndex((s) => s.id === opp.stage_id);
+    if (idx <= 0) return 0;
+    if (idx >= stageList.length - 1) return 3;
+    if (stageList.length >= 4) return Math.min(3, idx);
+    return idx === 1 ? 1 : 2;
+  };
+  const ownerPipeline = {
+    ...pipeline,
+    stages: OWNER_STEPS.map((st, idx) => ({ id: bucketStageId(idx) ?? st.key, name: st.title, color: st.color, _bucket: idx })),
+  };
+  const ownerList = list.map((o) => {
+    const b = stageBucketOf(o);
+    return { ...o, stage_id: ownerPipeline.stages[b]?.id ?? o.stage_id };
+  });
+
   return (
     <>
-      <PageHead title={t('Opportunities')} sub={mode === 'board' ? `${list.length} · ${sums(list)}` : undefined}>
-        <div className="view-toggle" role="group" aria-label={t('Ansicht')} data-tour="opps-view">
-          <button type="button" aria-pressed={mode === 'board'} onClick={() => setMode('board')}>
-            <Icon name="kanban" size={15} /> {t('Board')}
-          </button>
-          <button type="button" aria-pressed={mode === 'list'} onClick={() => setMode('list')}>
-            <Icon name="list" size={15} /> {t('Liste')}
-          </button>
-        </div>
-        {mode === 'board' && (
-          <div style={{ width: 200 }} data-tour="opps-pipeline">
-            <Select value={pipeline.id} onChange={setPid} aria={t('Pipeline')} options={pipelines.data.map((p) => [p.id, `${p.name} (${p.open_count ?? 0})`])} />
-          </div>
+      <PageHead title={hvacSimple ? 'Active Jobs' : t('Opportunities')} sub={hvacSimple ? `${list.length} active jobs` : mode === 'board' ? `${list.length} · ${sums(list)}` : undefined}>
+        {hvacSimple ? (
+          <>
+            {pipelines.data.length > 1 && (
+              <div style={{ width: 200 }}>
+                <Select value={pipeline.id} onChange={setPid} aria="Job Board" options={pipelines.data.map((p) => [p.id, p.name])} />
+              </div>
+            )}
+            <button className="btn" style={{ minHeight: 44 }} data-tour="opps-new" onClick={() => setModal({ kind: 'opp' })}>
+              + New Job
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="view-toggle" role="group" aria-label={t('Ansicht')} data-tour="opps-view">
+              <button type="button" aria-pressed={mode === 'board'} onClick={() => setMode('board')}>
+                <Icon name="kanban" size={15} /> {t('Board')}
+              </button>
+              <button type="button" aria-pressed={mode === 'list'} onClick={() => setMode('list')}>
+                <Icon name="list" size={15} /> {t('Liste')}
+              </button>
+            </div>
+            {mode === 'board' && (
+              <div style={{ width: 200 }} data-tour="opps-pipeline">
+                <Select value={pipeline.id} onChange={setPid} aria={t('Pipeline')} options={pipelines.data.map((p) => [p.id, `${p.name} (${p.open_count ?? 0})`])} />
+              </div>
+            )}
+            <CanvasPin kind="pipeline" id={pipeline.id} name={pipeline.name} />
+            {mode === 'board' && <SmartTagsButton />}
+            <button className="btn secondary" data-tour="opps-edit-pipeline" onClick={() => setModal({ kind: 'pipeline', pipeline })}>
+              {t('Pipeline bearbeiten')}
+            </button>
+            <button className="btn secondary" onClick={() => setModal({ kind: 'pipeline' })}>
+              + {t('Pipeline')}
+            </button>
+            {pipelines.data.length > 1 && (
+              <button className="btn secondary" data-tour="opps-sort-pipelines" onClick={() => setModal({ kind: 'order' })}>
+                {t('Pipelines sortieren')}
+              </button>
+            )}
+            <button className="btn" data-tour="opps-new" onClick={() => setModal({ kind: 'opp' })}>
+              + {t('Opportunity')}
+            </button>
+          </>
         )}
-        <CanvasPin kind="pipeline" id={pipeline.id} name={pipeline.name} />
-        {mode === 'board' && <SmartTagsButton />}
-        <button className="btn secondary" data-tour="opps-edit-pipeline" onClick={() => setModal({ kind: 'pipeline', pipeline })}>
-          {t('Pipeline bearbeiten')}
-        </button>
-        <button className="btn secondary" onClick={() => setModal({ kind: 'pipeline' })}>
-          + {t('Pipeline')}
-        </button>
-        {pipelines.data.length > 1 && (
-          <button className="btn secondary" data-tour="opps-sort-pipelines" onClick={() => setModal({ kind: 'order' })}>
-            {t('Pipelines sortieren')}
-          </button>
-        )}
-        <button className="btn" data-tour="opps-new" onClick={() => setModal({ kind: 'opp' })}>
-          + {t('Opportunity')}
-        </button>
       </PageHead>
-      {mode === 'board' && (
+      {(hvacSimple || mode === 'board') && (
         <div className="row" style={{ marginBottom: 12, alignItems: 'center' }}>
-          <Tabs tabs={[['open', t('Offen')], ['won', t('Gewonnen')], ['lost', t('Verloren')], ['all', t('Alle')]]} value={status} onChange={setStatus} />
+          <Tabs
+            tabs={hvacSimple ? [['open', 'Active'], ['won', 'Paid / Done'], ['all', 'All']] : [['open', t('Offen')], ['won', t('Gewonnen')], ['lost', t('Verloren')], ['all', t('Alle')]]}
+            value={status}
+            onChange={setStatus}
+          />
           <div style={{ width: 260 }}>
-            <Input value={q} onChange={setQ} placeholder={t('Suchen…')} aria-label={t('Deals durchsuchen')} />
+            <Input value={q} onChange={setQ} placeholder={hvacSimple ? 'Search jobs…' : t('Suchen…')} aria-label={t('Deals durchsuchen')} />
           </div>
         </div>
       )}
-      <DealForecastPanel pipelineId={mode === 'board' ? pipeline.id : ''} />
-      {pipelines.data.every((p) => !p.open_count) && <ElsewhereHint kind="opportunities" />}
-      {mode === 'board' ? <DealBoard pipeline={pipeline} list={list} onOpen={(o) => setModal({ kind: 'opp', opp: o })} onMove={drop} /> : <DealList pipelines={pipelines.data} version={version} onOpen={(o) => setModal({ kind: 'opp', opp: o })} />}
+      {!hvacSimple && <DealForecastPanel pipelineId={mode === 'board' ? pipeline.id : ''} />}
+      {!hvacSimple && pipelines.data.every((p) => !p.open_count) && <ElsewhereHint kind="opportunities" />}
+      {hvacSimple ? (
+        <DealBoard pipeline={ownerPipeline} list={ownerList} onOpen={(o) => setModal({ kind: 'opp', opp: o })} onMove={drop} />
+      ) : mode === 'board' ? (
+        <DealBoard pipeline={pipeline} list={list} onOpen={(o) => setModal({ kind: 'opp', opp: o })} onMove={drop} />
+      ) : (
+        <DealList pipelines={pipelines.data} version={version} onOpen={(o) => setModal({ kind: 'opp', opp: o })} />
+      )}
       {modal?.kind === 'pipeline' && <PipelineEditor pipeline={modal.pipeline} onClose={() => setModal(null)} onSaved={() => (setModal(null), pipelines.reload(), opps.reload())} />}
       {modal?.kind === 'order' && <PipelineOrder pipelines={pipelines.data} onClose={() => setModal(null)} onSaved={() => (setModal(null), pipelines.reload())} />}
       {modal?.kind === 'opp' && <OppModal opp={modal.opp} pipeline={pipelines.data.find((p) => p.id === modal.opp?.pipeline_id) ?? pipeline} onClose={() => (setModal(null), opps.reload(), setVersion(version + 1))} onSaved={() => (setModal(null), opps.reload(), setVersion(version + 1))} />}

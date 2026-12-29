@@ -7,6 +7,7 @@ import { act, Badge, Check, CodeBox, confirmAsk, Empty, Field, Input, Link, Moda
 import { MoreFields } from '../areas/fields';
 import { ProductBuyLink, StripeInvoiceBox, StripePaidBadge, StripeStatusBadge, useProductLinks, useStripePayments } from './Stripe';
 import { fmtNumber, useT } from '../i18n';
+import { useHvacSimple } from '../utils/hvacSimpleMode';
 import { AuditBox, CreditNoteModal, DocsBox, FinaliseModal, LegalFields, LockBar, PaymentModal, PaymentsBox, StateBadge, StornoModal, TYPE_LABEL, fromCents, numberLabel, toCents, useInvoiceSettings } from './InvoiceLegal';
 
 /** The persisted status of a row that only carries it (children of a subscription template). */
@@ -19,8 +20,10 @@ const fmtRate = (n: number) => fmtNumber(Number(n) || 0, { maximumFractionDigits
 
 export function Invoices() {
   const t = useT('invoices');
+  const hvacSimple = useHvacSimple();
   const [kind, setKind] = useState('invoice');
-  const list = useLoad(() => (kind === 'subscriptions' ? Promise.resolve([]) : api.get<any[]>(`/api/invoices?kind=${kind}`)), [kind]);
+  const activeKind = hvacSimple && (kind === 'credit_note' || kind === 'subscriptions') ? 'invoice' : kind;
+  const list = useLoad(() => (activeKind === 'subscriptions' ? Promise.resolve([]) : api.get<any[]>(`/api/invoices?kind=${activeKind}`)), [activeKind]);
   // Where each invoice lives in the books (Norman, Lexware …), filled in via MCP.
   const links = useLoad(() => api.get<any[]>('/api/invoice-links').catch(() => []), []);
   const linkOf = Object.fromEntries((links.data ?? []).map((l) => [l.invoice_id, l]));
@@ -29,84 +32,171 @@ export function Invoices() {
   // per currency – 100 € and 100 $ are not 200 € (no exchange rates); a paid final invoice counts without its deducted partial invoices
   const openSum = moneyList(sumByCurrency(rows.filter(isOpen), (i) => i.open_cents));
   const paidSum = moneyList(sumByCurrency(rows.filter((i) => i.state === 'paid'), (i) => i.total_cents - (i.deducted_cents ?? 0)));
+  const simpleStatus = (i: any): [string, any] => {
+    if (i.state === 'paid' || i.status === 'paid') return ['Paid', 'green'];
+    if (i.status === 'draft') return ['Draft', 'gray'];
+    return ['Sent', 'yellow'];
+  };
   return (
     <>
-      <PageHead title={t('Rechnungen & Angebote')} sub={kind === 'invoice' ? t('Offen: {open} · Bezahlt: {paid}', { open: openSum, paid: paidSum }) : undefined}>
-        <StripeStatusBadge />
-        {(kind === 'invoice' || kind === 'estimate') && (
+      <PageHead title={hvacSimple ? 'Who Owes Me' : t('Rechnungen & Angebote')} sub={activeKind === 'invoice' ? (hvacSimple ? `Unpaid: ${openSum} · Collected: ${paidSum}` : t('Offen: {open} · Bezahlt: {paid}', { open: openSum, paid: paidSum })) : undefined}>
+        {!hvacSimple && <StripeStatusBadge />}
+        {(activeKind === 'invoice' || activeKind === 'estimate') && (
           <button
             className="btn"
+            style={hvacSimple ? { minHeight: 44 } : undefined}
             data-tour="invoices-new"
             onClick={async () => {
-              const r = await act(() => api.post<any>('/api/invoices', { kind: kind === 'estimate' ? 'estimate' : 'invoice', items: [{ name: t('Leistung'), qty: 1, price_cents: 0 }] }));
+              const r = await act(() => api.post<any>('/api/invoices', { kind: activeKind === 'estimate' ? 'estimate' : 'invoice', items: [{ name: hvacSimple ? 'HVAC Service' : t('Leistung'), qty: 1, price_cents: 0 }] }));
               if (r) navigate(`invoices/${r.id}`);
             }}
           >
-            + {kind === 'estimate' ? t('Angebot') : t('Rechnung')}
+            + {activeKind === 'estimate' ? (hvacSimple ? 'New Estimate' : t('Angebot')) : (hvacSimple ? 'New Invoice' : t('Rechnung'))}
           </button>
         )}
       </PageHead>
-      <Tabs tabs={[['invoice', t('Rechnungen')], ['credit_note', t('Gutschriften')], ['estimate', t('Angebote')], ['subscriptions', t('Abos')]]} value={kind} onChange={setKind} />
-      {kind === 'subscriptions' ? (
+      <Tabs
+        tabs={
+          hvacSimple
+            ? [
+                ['invoice', 'Invoices'],
+                ['estimate', 'Estimates'],
+              ]
+            : [
+                ['invoice', t('Rechnungen')],
+                ['credit_note', t('Gutschriften')],
+                ['estimate', t('Angebote')],
+                ['subscriptions', t('Abos')],
+              ]
+        }
+        value={activeKind}
+        onChange={setKind}
+      />
+      {activeKind === 'subscriptions' ? (
         <Subscriptions />
       ) : list.loading && !list.data ? (
         <Spinner />
       ) : rows.length ? (
         <div className="table-wrap" data-tour="invoices-list">
-          <table className="t">
-            <thead>
-              <tr>
-                <th>{t('Nr.')}</th>
-                <th>{t('Kunde')}</th>
-                <th>{t('Betrag')}</th>
-                <th>{t('Status')}</th>
-                <th>{t('Datum')}</th>
-                <th>{t('Fällig')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((i) => (
-                <tr key={i.id} className="click" {...pressable(() => navigate(`invoices/${i.id}`))}>
-                  <td>
-                    <strong>{numberLabel(i)}</strong>
-                    <div className="muted small">
-                      {i.doc_title !== 'Rechnung' && i.doc_title !== 'Angebot' ? `${t(i.doc_title)}${i.title ? ' · ' : ''}` : ''}
-                      {i.title}
-                    </div>
-                    {linkOf[i.id] && (
-                      <div className="small" title={t('synchronisiert {date}', { date: d(linkOf[i.id].synced_at) })}>
-                        <Badge tone="blue">
-                          {linkOf[i.id].provider === 'norman' ? 'Norman' : linkOf[i.id].provider === 'lexware' ? 'Lexware' : linkOf[i.id].provider === 'sevdesk' ? 'sevDesk' : t('Buchhaltung')} {linkOf[i.id].number}
-                        </Badge>
-                      </div>
-                    )}
-                  </td>
-                  <td>{i.contact_id ? name(i) : '–'}</td>
-                  <td>
-                    {money(i.total_cents, i.currency)}
-                    {i.state === 'partially_paid' && <div className="muted small">{t('offen {amount}', { amount: money(i.open_cents, i.currency) })}</div>}
-                  </td>
-                  <td>
-                    <StateBadge i={i} />
-                    {/* calendar days in the sub-account's zone (server): the due day itself is not overdue yet */}
-                    {i.days_overdue > 0 && <Badge tone="red">{t('überfällig')}</Badge>}
-                    {i.recurring?.active && <Badge tone="purple">{t('Abo')}</Badge>}
-                    <StripePaidBadge p={stripePaid[i.id]} />
-                  </td>
-                  <td className="muted">{d(i.issued_at)}</td>
-                  <td className="muted">{i.kind === 'invoice' ? d(i.due_at) : '–'}</td>
+          {hvacSimple ? (
+            <table className="t">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th>Job / Description</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Action</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((i) => {
+                  const [stLabel, stTone] = simpleStatus(i);
+                  return (
+                    <tr key={i.id} className="click" {...pressable(() => navigate(`invoices/${i.id}`))}>
+                      <td>
+                        <strong>{i.contact_id ? name(i) : 'No customer'}</strong>
+                      </td>
+                      <td>
+                        {i.title || i.items?.[0]?.name || numberLabel(i)}
+                        <div className="muted small">{d(i.issued_at)}</div>
+                      </td>
+                      <td>
+                        <strong>{money(i.total_cents, i.currency)}</strong>
+                      </td>
+                      <td>
+                        <Badge tone={stTone}>{stLabel}</Badge>
+                      </td>
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        {i.status === 'draft' ? (
+                          <button
+                            className="btn small"
+                            style={{ minHeight: 38 }}
+                            onClick={async () => {
+                              if (!i.contact_id) return navigate(`invoices/${i.id}`);
+                              const r = await act(() => api.post(`/api/invoices/${i.id}/send`), 'Sent to customer');
+                              if (r) list.reload();
+                            }}
+                          >
+                            Send
+                          </button>
+                        ) : isOpen(i) ? (
+                          <button
+                            className="btn small secondary"
+                            style={{ minHeight: 38 }}
+                            onClick={() => navigate(`invoices/${i.id}?pay=1`)}
+                          >
+                            Mark Paid
+                          </button>
+                        ) : (
+                          <span className="muted small">Paid</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <table className="t">
+              <thead>
+                <tr>
+                  <th>{t('Nr.')}</th>
+                  <th>{t('Kunde')}</th>
+                  <th>{t('Betrag')}</th>
+                  <th>{t('Status')}</th>
+                  <th>{t('Datum')}</th>
+                  <th>{t('Fällig')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((i) => (
+                  <tr key={i.id} className="click" {...pressable(() => navigate(`invoices/${i.id}`))}>
+                    <td>
+                      <strong>{numberLabel(i)}</strong>
+                      <div className="muted small">
+                        {i.doc_title !== 'Rechnung' && i.doc_title !== 'Angebot' ? `${t(i.doc_title)}${i.title ? ' · ' : ''}` : ''}
+                        {i.title}
+                      </div>
+                      {linkOf[i.id] && (
+                        <div className="small" title={t('synchronisiert {date}', { date: d(linkOf[i.id].synced_at) })}>
+                          <Badge tone="blue">
+                            {linkOf[i.id].provider === 'norman' ? 'Norman' : linkOf[i.id].provider === 'lexware' ? 'Lexware' : linkOf[i.id].provider === 'sevdesk' ? 'sevDesk' : t('Buchhaltung')} {linkOf[i.id].number}
+                          </Badge>
+                        </div>
+                      )}
+                    </td>
+                    <td>{i.contact_id ? name(i) : '–'}</td>
+                    <td>
+                      {money(i.total_cents, i.currency)}
+                      {i.state === 'partially_paid' && <div className="muted small">{t('offen {amount}', { amount: money(i.open_cents, i.currency) })}</div>}
+                    </td>
+                    <td>
+                      <StateBadge i={i} />
+                      {/* calendar days in the sub-account's zone (server): the due day itself is not overdue yet */}
+                      {i.days_overdue > 0 && <Badge tone="red">{t('überfällig')}</Badge>}
+                      {i.recurring?.active && <Badge tone="purple">{t('Abo')}</Badge>}
+                      <StripePaidBadge p={stripePaid[i.id]} />
+                    </td>
+                    <td className="muted">{d(i.issued_at)}</td>
+                    <td className="muted">{i.kind === 'invoice' ? d(i.due_at) : '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       ) : (
         <Empty>
-          {kind === 'credit_note'
-            ? t('Noch keine Gutschriften. Eine Gutschrift oder Stornorechnung entsteht aus einer festgeschriebenen Rechnung (Buttons „Gutschrift“ und „Stornieren“).')
-            : kind === 'invoice'
-              ? t('Noch keine Rechnungen.')
-              : t('Noch keine Angebote.')}
+          {hvacSimple
+            ? activeKind === 'estimate'
+              ? 'No estimates yet.'
+              : 'No unpaid invoices right now.'
+            : activeKind === 'credit_note'
+              ? t('Noch keine Gutschriften. Eine Gutschrift oder Stornorechnung entsteht aus einer festgeschriebenen Rechnung (Buttons „Gutschrift“ und „Stornieren“).')
+              : activeKind === 'invoice'
+                ? t('Noch keine Rechnungen.')
+                : t('Noch keine Angebote.')}
         </Empty>
       )}
     </>
@@ -141,13 +231,16 @@ export function InvoiceEditor({ id }: { id: string }) {
 
 function InvoiceEditorFor({ id }: { id: string }) {
   const t = useT('invoices');
+  const hvacSimple = useHvacSimple();
   const inv = useLoad(() => api.get<any>(`/api/invoices/${id}`), [id]);
   const cfg = useInvoiceSettings();
   const products = useLoad(() => api.get<any[]>('/api/products'), []);
   const [q, setQ] = useState('');
   const [found, setFound] = useState<any[]>([]);
   const [contact, setContact] = useState<any>();
-  const [modal, setModal] = useState<'finalise' | 'send' | 'storno' | 'credit' | 'pay' | 'convert' | null>(null);
+  const [modal, setModal] = useState<'finalise' | 'send' | 'storno' | 'credit' | 'pay' | 'convert' | null>(() =>
+    new URLSearchParams(location.search).get('pay') === '1' ? 'pay' : null,
+  );
   const i = inv.data;
   useEffect(() => {
     if (i?.contact_id) api.get(`/api/contacts/${i.contact_id}`).then(setContact).catch(() => {});
@@ -220,20 +313,20 @@ function InvoiceEditorFor({ id }: { id: string }) {
             {t('Ansehen')} ↗
           </a>
         )}
-        {!draft && i.url && <ShareButton url={i.url} title={`${isQuote ? t('Angebot') : t('Rechnung')} ${i.number}`} />}
-        {draft && !isQuote && (
+        {!draft && i.url && !hvacSimple && <ShareButton url={i.url} title={`${isQuote ? t('Angebot') : t('Rechnung')} ${i.number}`} />}
+        {draft && !isQuote && !hvacSimple && (
           <button className="btn secondary" data-tour="invoice-finalise" onClick={async () => (await save()) && setModal('finalise')}>
             <Icon name="lock" /> {t('Festschreiben')}
           </button>
         )}
         {draft && canMail && (
           <button className="btn" data-tour="invoice-send" onClick={async () => (isQuote ? sendDirect() : (await save()) && setModal('send'))}>
-            <Icon name="send" /> {t('Senden')}
+            <Icon name="send" /> {hvacSimple ? 'Send' : t('Senden')}
           </button>
         )}
         {!isQuote && open && !isCredit && (
           <button className="btn" data-tour="invoice-pay" onClick={() => setModal('pay')}>
-            ✓ {t('Zahlung erfassen')}
+            ✓ {hvacSimple ? 'Mark Paid' : t('Zahlung erfassen')}
           </button>
         )}
         {!draft && canMail && i.status !== 'void' && !isQuote && (
@@ -251,7 +344,7 @@ function InvoiceEditorFor({ id }: { id: string }) {
             {t('In Rechnung umwandeln')}
           </button>
         )}
-        {i.kind === 'invoice' && i.locked && i.status !== 'void' && (
+        {!hvacSimple && i.kind === 'invoice' && i.locked && i.status !== 'void' && (
           <>
             <button className="btn secondary" data-tour="invoice-credit" onClick={() => setModal('credit')}>
               {t('Gutschrift')}
@@ -273,7 +366,7 @@ function InvoiceEditorFor({ id }: { id: string }) {
         )}
       </PageHead>
 
-      <LockBar inv={i} />
+      {!hvacSimple && <LockBar inv={i} />}
       {draft && i.ref && (
         <div className="card notice-card">
           {t('{title} zu', { title: t(i.doc_title) })} <Link to={`invoices/${i.ref.id}`}>{i.ref.number}</Link> – {t('Beträge werden als Abzug (negativ) gebucht.')}
@@ -416,8 +509,8 @@ function InvoiceEditorFor({ id }: { id: string }) {
               </tbody>
             </table>
           </div>
-          {!isQuote && cfg.data && <LegalFields inv={i} set={set} frozen={frozen} settings={cfg.data} />}
-          {(i.credit_notes ?? []).length > 0 && (
+          {!hvacSimple && !isQuote && cfg.data && <LegalFields inv={i} set={set} frozen={frozen} settings={cfg.data} />}
+          {!hvacSimple && (i.credit_notes ?? []).length > 0 && (
             <div className="card" style={{ marginTop: 12 }}>
               <h3 style={{ marginBottom: 8 }}>{t('Gutschriften und Stornos')}</h3>
               <table className="t">
@@ -475,7 +568,7 @@ function InvoiceEditorFor({ id }: { id: string }) {
             )}
             {i.paid_at && i.status === 'paid' && !isCredit && <p>{t('Bezahlt am {date}', { date: d(i.paid_at) })}</p>}
             <StripeInvoiceBox inv={i} />
-            {i.kind === 'invoice' && !i.parent_id && i.status !== 'void' && <RecurringBox inv={i} onSaved={() => inv.reload()} />}
+            {!hvacSimple && i.kind === 'invoice' && !i.parent_id && i.status !== 'void' && <RecurringBox inv={i} onSaved={() => inv.reload()} />}
             {i.parent_id && (
               <p className="muted small">
                 {t('Automatisch erzeugt aus dem Abo')} <Link to={`invoices/${i.parent_id}`}>{t('öffnen')}</Link>
@@ -483,8 +576,8 @@ function InvoiceEditorFor({ id }: { id: string }) {
             )}
           </div>
           <PaymentsBox inv={i} onChanged={() => inv.reload()} />
-          <DocsBox inv={i} />
-          <AuditBox inv={i} />
+          {!hvacSimple && <DocsBox inv={i} />}
+          {!hvacSimple && <AuditBox inv={i} />}
         </div>
       </div>
 
